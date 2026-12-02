@@ -1,12 +1,15 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { FormEvent, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { createClient } from '../../lib/supabase/client';
 
 export default function LoginPage() {
   const router = useRouter();
-  const searchParams = useSearchParams();
+  const [setupMissing, setSetupMissing] = useState(false);
+  useEffect(() => {
+    setSetupMissing(new URLSearchParams(window.location.search).get('setup') === 'supabase');
+  }, []);
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -46,7 +49,6 @@ export default function LoginPage() {
     }
   }
 
-  const setupMissing = searchParams.get('setup') === 'supabase';
 
   return (
     <main className="grid min-h-screen place-items-center px-5 py-10">
