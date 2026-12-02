@@ -20,8 +20,8 @@ The database migrations are in `supabase/migrations/`. They have already been ap
 
 The Next.js app uses Supabase Auth with cookie-based sessions through `@supabase/ssr`. The middleware validates JWT claims and protects the dashboard. Configure the Supabase Auth URL settings after deployment:
 
-- Site URL: your deployed BizPilot frontend URL
-- Redirect URL: `https://YOUR-FRONTEND-DOMAIN/auth/callback`
+- Site URL: `https://bizpilot-web-mjyi.onrender.com`
+- Redirect URL: `https://bizpilot-web-mjyi.onrender.com/auth/callback`
 - For local development: `http://localhost:3000/auth/callback`
 
 Email confirmation may be enabled. If enabled, users must confirm their email before signing in.
@@ -62,3 +62,9 @@ Production frontend: https://bizpilot-web-mjyi.onrender.com\n\nOpen http://local
 pip install -e ".[dev]"
 pytest
 ```
+
+## Persistent CSV imports
+
+CSV uploads are limited to 10 MB and 100 columns. The API verifies the user's Supabase session and workspace owner/admin membership before storing a file. Raw CSV files are stored in the private `bizpilot-imports` Storage bucket; the database stores tenant-scoped import metadata and computed analytics. The dashboard loads the latest saved import after sign-in.
+
+The API Render service requires `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. The publishable key is not a service-role secret. Never configure or expose a service-role key in the frontend.
