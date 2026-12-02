@@ -10,21 +10,42 @@ create index if not exists idx_customers_org on public.customers(organization_id
 create index if not exists idx_subscriptions_org on public.subscriptions(organization_id,status);
 create index if not exists idx_invoices_org on public.invoices(organization_id,issued_at);
 create index if not exists idx_usage_org on public.usage_events(organization_id,occurred_at desc);
-create or replace function public.is_org_member(target_org uuid) returns boolean language sql stable security definer set search_path=public as $$ select exists(select 1 from public.organization_members m where m.organization_id=target_org and m.user_id=auth.uid()); $$;
-create or replace function public.is_org_admin(target_org uuid) returns boolean language sql stable security definer set search_path=public as $ select exists(select 1 from public.organization_members m where m.organization_id=target_org and m.user_id=auth.uid() and m.role in ('owner','admin')); $;\ncreate or replace function public.is_org_creator(target_org uuid) returns boolean language sql stable security definer set search_path=public as $ select exists(select 1 from public.organizations o where o.id=target_org and o.created_by=auth.uid()); $;
+create schema if not exists private;
+revoke all on schema private from public;
+grant usage on schema private to authenticated;
+
+create or replace function private.is_org_member(target_org uuid)
+returns boolean language sql stable security definer set search_path=''
+as $$ select auth.uid() is not null and exists(select 1 from public.organization_members m where m.organization_id=target_org and m.user_id=(select auth.uid())); $$;
+
+create or replace function private.is_org_admin(target_org uuid)
+returns boolean language sql stable security definer set search_path=''
+as $$ select auth.uid() is not null and exists(select 1 from public.organization_members m where m.organization_id=target_org and m.user_id=(select auth.uid()) and m.role in ('owner','admin')); $$;
+
+create or replace function private.is_org_creator(target_org uuid)
+returns boolean language sql stable security definer set search_path=''
+as $$ select auth.uid() is not null and exists(select 1 from public.organizations o where o.id=target_org and o.created_by=(select auth.uid())); $$;
+
+revoke all on function private.is_org_member(uuid) from public, anon;
+revoke all on function private.is_org_admin(uuid) from public, anon;
+revoke all on function private.is_org_creator(uuid) from public, anon;
+grant execute on function private.is_org_member(uuid) to authenticated;
+grant execute on function private.is_org_admin(uuid) to authenticated;
+grant execute on function private.is_org_creator(uuid) to authenticated;
+
 alter table public.organizations enable row level security; alter table public.organization_members enable row level security; alter table public.customers enable row level security; alter table public.subscriptions enable row level security; alter table public.invoices enable row level security; alter table public.usage_events enable row level security;
-create policy "members view organizations" on public.organizations for select to authenticated using (public.is_org_member(id));
+create policy "members view organizations" on public.organizations for select to authenticated using (private.is_org_member(id));
 create policy "users create organizations" on public.organizations for insert to authenticated with check (created_by=auth.uid());
-create policy "admins update organizations" on public.organizations for update to authenticated using (public.is_org_admin(id)) with check (public.is_org_admin(id));
-create policy "members view memberships" on public.organization_members for select to authenticated using (public.is_org_member(organization_id));
-create policy "creator adds initial owner" on public.organization_members for insert to authenticated with check (user_id=auth.uid() and role='owner' and public.is_org_creator(organization_id));
-create policy "admins manage memberships" on public.organization_members for all to authenticated using (public.is_org_admin(organization_id)) with check (public.is_org_admin(organization_id));
-create policy "members read customers" on public.customers for select to authenticated using (public.is_org_member(organization_id));
-create policy "admins write customers" on public.customers for all to authenticated using (public.is_org_admin(organization_id)) with check (public.is_org_admin(organization_id));
-create policy "members read subscriptions" on public.subscriptions for select to authenticated using (public.is_org_member(organization_id));
-create policy "admins write subscriptions" on public.subscriptions for all to authenticated using (public.is_org_admin(organization_id)) with check (public.is_org_admin(organization_id));
-create policy "members read invoices" on public.invoices for select to authenticated using (public.is_org_member(organization_id));
-create policy "admins write invoices" on public.invoices for all to authenticated using (public.is_org_admin(organization_id)) with check (public.is_org_admin(organization_id));
-create policy "members read usage" on public.usage_events for select to authenticated using (public.is_org_member(organization_id));
-create policy "admins write usage" on public.usage_events for all to authenticated using (public.is_org_admin(organization_id)) with check (public.is_org_admin(organization_id));
-grant execute on function public.is_org_member(uuid) to authenticated; grant execute on function public.is_org_admin(uuid) to authenticated; grant execute on function public.is_org_creator(uuid) to authenticated;
+create policy "admins update organizations" on public.organizations for update to authenticated using (private.is_org_admin(id)) with check (private.is_org_admin(id));
+create policy "members view memberships" on public.organization_members for select to authenticated using (private.is_org_member(organization_id));
+create policy "creator adds initial owner" on public.organization_members for insert to authenticated with check (user_id=auth.uid() and role='owner' and private.is_org_creator(organization_id));
+create policy "admins manage memberships" on public.organization_members for all to authenticated using (private.is_org_admin(organization_id)) with check (private.is_org_admin(organization_id));
+create policy "members read customers" on public.customers for select to authenticated using (private.is_org_member(organization_id));
+create policy "admins write customers" on public.customers for all to authenticated using (private.is_org_admin(organization_id)) with check (private.is_org_admin(organization_id));
+create policy "members read subscriptions" on public.subscriptions for select to authenticated using (private.is_org_member(organization_id));
+create policy "admins write subscriptions" on public.subscriptions for all to authenticated using (private.is_org_admin(organization_id)) with check (private.is_org_admin(organization_id));
+create policy "members read invoices" on public.invoices for select to authenticated using (private.is_org_member(organization_id));
+create policy "admins write invoices" on public.invoices for all to authenticated using (private.is_org_admin(organization_id)) with check (private.is_org_admin(organization_id));
+create policy "members read usage" on public.usage_events for select to authenticated using (private.is_org_member(organization_id));
+create policy "admins write usage" on public.usage_events for all to authenticated using (private.is_org_admin(organization_id)) with check (private.is_org_admin(organization_id));
+
