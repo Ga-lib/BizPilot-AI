@@ -7,6 +7,7 @@ create policy "users create organizations" on public.organizations
   with check (created_by = (select auth.uid()));
 
 drop policy if exists "creator adds initial owner" on public.organization_members;
+drop policy if exists "members view memberships" on public.organization_members;
 drop policy if exists "admins manage memberships" on public.organization_members;
 create policy "members view memberships" on public.organization_members
   for select to authenticated
