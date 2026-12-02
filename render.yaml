@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: bizpilot-api
+    runtime: docker
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: CORS_ORIGINS
+        value: https://YOUR-VERCEL-DOMAIN.vercel.app

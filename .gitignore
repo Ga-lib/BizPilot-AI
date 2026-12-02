@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+dist/
+build/
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.env
+.env.*
+!.env.example
+.DS_Store
+*.pyc
+.ipynb_checkpoints/
