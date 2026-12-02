@@ -11,13 +11,13 @@ create index if not exists idx_subscriptions_org on public.subscriptions(organiz
 create index if not exists idx_invoices_org on public.invoices(organization_id,issued_at);
 create index if not exists idx_usage_org on public.usage_events(organization_id,occurred_at desc);
 create or replace function public.is_org_member(target_org uuid) returns boolean language sql stable security definer set search_path=public as $$ select exists(select 1 from public.organization_members m where m.organization_id=target_org and m.user_id=auth.uid()); $$;
-create or replace function public.is_org_admin(target_org uuid) returns boolean language sql stable security definer set search_path=public as $$ select exists(select 1 from public.organization_members m where m.organization_id=target_org and m.user_id=auth.uid() and m.role in ('owner','admin')); $$;
+create or replace function public.is_org_admin(target_org uuid) returns boolean language sql stable security definer set search_path=public as $ select exists(select 1 from public.organization_members m where m.organization_id=target_org and m.user_id=auth.uid() and m.role in ('owner','admin')); $;\ncreate or replace function public.is_org_creator(target_org uuid) returns boolean language sql stable security definer set search_path=public as $ select exists(select 1 from public.organizations o where o.id=target_org and o.created_by=auth.uid()); $;
 alter table public.organizations enable row level security; alter table public.organization_members enable row level security; alter table public.customers enable row level security; alter table public.subscriptions enable row level security; alter table public.invoices enable row level security; alter table public.usage_events enable row level security;
 create policy "members view organizations" on public.organizations for select to authenticated using (public.is_org_member(id));
 create policy "users create organizations" on public.organizations for insert to authenticated with check (created_by=auth.uid());
 create policy "admins update organizations" on public.organizations for update to authenticated using (public.is_org_admin(id)) with check (public.is_org_admin(id));
 create policy "members view memberships" on public.organization_members for select to authenticated using (public.is_org_member(organization_id));
-create policy "creator adds initial owner" on public.organization_members for insert to authenticated with check (user_id=auth.uid() and role='owner' and exists(select 1 from public.organizations o where o.id=organization_id and o.created_by=auth.uid()));
+create policy "creator adds initial owner" on public.organization_members for insert to authenticated with check (user_id=auth.uid() and role='owner' and public.is_org_creator(organization_id));
 create policy "admins manage memberships" on public.organization_members for all to authenticated using (public.is_org_admin(organization_id)) with check (public.is_org_admin(organization_id));
 create policy "members read customers" on public.customers for select to authenticated using (public.is_org_member(organization_id));
 create policy "admins write customers" on public.customers for all to authenticated using (public.is_org_admin(organization_id)) with check (public.is_org_admin(organization_id));
@@ -27,4 +27,4 @@ create policy "members read invoices" on public.invoices for select to authentic
 create policy "admins write invoices" on public.invoices for all to authenticated using (public.is_org_admin(organization_id)) with check (public.is_org_admin(organization_id));
 create policy "members read usage" on public.usage_events for select to authenticated using (public.is_org_member(organization_id));
 create policy "admins write usage" on public.usage_events for all to authenticated using (public.is_org_admin(organization_id)) with check (public.is_org_admin(organization_id));
-grant execute on function public.is_org_member(uuid) to authenticated; grant execute on function public.is_org_admin(uuid) to authenticated;
+grant execute on function public.is_org_member(uuid) to authenticated; grant execute on function public.is_org_admin(uuid) to authenticated; grant execute on function public.is_org_creator(uuid) to authenticated;
