@@ -9,6 +9,10 @@ services:
     envVars:
       - key: CORS_ORIGINS
         value: https://bizpilot-web-mjyi.onrender.com
+      - key: SUPABASE_URL
+        value: https://qvetldiesupaesyaeofb.supabase.co
+      - key: SUPABASE_PUBLISHABLE_KEY
+        value: sb_publishable_80pSjR0nnXZsL7hc_7daBg_SyWUiUYr
 
   - type: web
     name: bizpilot-web
