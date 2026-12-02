@@ -8,4 +8,19 @@ services:
     healthCheckPath: /health
     envVars:
       - key: CORS_ORIGINS
-        value: https://YOUR-VERCEL-DOMAIN.vercel.app
+        value: https://bizpilot-web.onrender.com
+
+  - type: web
+    name: bizpilot-web
+    runtime: node
+    rootDir: apps/web
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    plan: free
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        value: https://bizpilot-api-mjyi.onrender.com
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        value: https://qvetldiesupaesyaeofb.supabase.co
+      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        value: sb_publishable_80pSjR0nnXZsL7hc_7daBg_SyWUiUYr
