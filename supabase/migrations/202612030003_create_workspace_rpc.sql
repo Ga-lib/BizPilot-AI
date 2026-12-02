@@ -1,7 +1,7 @@
 create or replace function public.create_workspace(workspace_name text)
 returns uuid
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $$
 declare
