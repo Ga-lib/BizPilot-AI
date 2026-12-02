@@ -4,12 +4,12 @@
 
 BizPilot AI uses its own Supabase project. Do not reuse credentials from DocuMind-RAG or another project.
 
-Set these variables in the Vercel project for `apps/web`:
+Set these variables in the Render `bizpilot-web` service (root directory `apps/web`):
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://qvetldiesupaesyaeofb.supabase.co
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<BizPilot-AI publishable key>
-NEXT_PUBLIC_API_URL=<deployed BizPilot API URL>
+NEXT_PUBLIC_API_URL=https://bizpilot-api-mjyi.onrender.com
 ```
 
 Use the publishable key only in the browser. Never add a Supabase secret/service-role key to a `NEXT_PUBLIC_*` variable or commit any secret to GitHub.
@@ -54,7 +54,7 @@ Set `NEXT_PUBLIC_API_URL=http://localhost:8000` and the two Supabase public vari
 npm run dev
 ```
 
-Open http://localhost:3000.
+Production frontend: https://bizpilot-web-mjyi.onrender.com\n\nOpen http://localhost:3000.
 
 ## Tests
 
