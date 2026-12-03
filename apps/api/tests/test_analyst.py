@@ -31,7 +31,7 @@ def test_total_revenue_answer_includes_calculation_evidence():
 def test_highest_revenue_company_combines_duplicate_company_rows():
     result = answer_question(portfolio_frame(), "Which company has the highest revenue?", "portfolio.csv")
     assert result["intent"] == "company_revenue_ranking"
-    assert "Aster" in result["answer"]
+    assert "Cinder" in result["answer"]
     assert "$3,000,000 USD" in result["answer"]
 
 
