@@ -36,16 +36,17 @@ Automated regression tests cover:
 - Member/analyst/viewer roles rejected for imports.
 - Membership lookup errors fail closed.
 
-## Remaining manual Supabase Auth setting
+## Supabase leaked-password protection limitation
 
 The Supabase Security Advisor reports that leaked-password protection is
-disabled. Enable it in the BizPilot-AI project only:
+disabled. Supabase documents this feature as available on the Pro plan and
+above. BizPilot is currently kept on the Free plan, so this setting cannot be
+enabled without a paid-plan upgrade. No upgrade has been made or is recommended
+just to clear this warning.
 
-Authentication -> Settings -> Password Security -> Leaked password protection.
-
-This setting is not exposed by the connected Supabase management actions used
-for this review, so it has not been changed automatically. Recheck the
-Security Advisor after enabling it.
+If the project is upgraded independently in the future, enable it under
+Authentication -> Settings -> Password Security -> Leaked password protection,
+then recheck the Security Advisor.
 
 ## Release gate
 
