@@ -25,7 +25,7 @@ def _find_column(columns, aliases):
 def _numeric(series: pd.Series) -> pd.Series:
     if pd.api.types.is_numeric_dtype(series):
         return pd.to_numeric(series, errors='coerce')
-    cleaned = series.astype(str).str.replace(r'[$,£€\\s]', '', regex=True)
+    cleaned = series.astype(str).str.replace(r'[$,£€\s]', '', regex=True)
     return pd.to_numeric(cleaned, errors='coerce')
 
 
