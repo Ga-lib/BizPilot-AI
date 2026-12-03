@@ -35,6 +35,14 @@ def test_highest_revenue_company_combines_duplicate_company_rows():
     assert "$3,000,000 USD" in result["answer"]
 
 
+
+def test_average_revenue_per_company_aggregates_duplicate_company_rows():
+    result = answer_question(portfolio_frame(), "What is the average revenue per company?", "portfolio.csv")
+    assert result["intent"] == "average_revenue_per_company"
+    assert "3 distinct companies" in result["answer"]
+    assert "$2,166,666.67 USD" in result["answer"]
+
+
 def test_revenue_by_industry_is_grouped_from_source_rows():
     result = answer_question(portfolio_frame(), "Which industry has the highest revenue?", "portfolio.csv")
     assert result["intent"] == "revenue_by_industry"
