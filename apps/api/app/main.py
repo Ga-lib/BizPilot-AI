@@ -9,6 +9,7 @@ import httpx
 import pandas as pd
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
@@ -19,6 +20,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from xml.sax.saxutils import escape as xml_escape
 
 from app.services.analytics import analyze_frame, demo_frame, _find_column, _key, _numeric
+from app.services.analyst import answer_question
 
 app = FastAPI(
     title="BizPilot AI API",
@@ -38,6 +40,11 @@ SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
 IMPORT_BUCKET = "bizpilot-imports"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+class AnalystRequest(BaseModel):
+    organization_id: UUID
+    question: str = Field(min_length=3, max_length=500)
 
 
 def _require_supabase() -> None:
@@ -435,6 +442,15 @@ async def executive_report(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
     )
+
+
+@app.post("/api/v1/analytics/ask")
+async def ask_analyst(
+    payload: AnalystRequest,
+    authorization: str | None = Header(default=None),
+):
+    record, frame = await _latest_saved_frame(_token(authorization), payload.organization_id)
+    return answer_question(frame, payload.question, record["filename"])
 
 
 @app.get("/")
