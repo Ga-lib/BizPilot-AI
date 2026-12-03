@@ -37,8 +37,17 @@ def test_persistent_csv_upload_requires_bearer_token():
     assert response.status_code == 401
 
 
+def test_oversized_csv_is_rejected_at_the_upload_limit(monkeypatch):
+    monkeypatch.setattr(api, "MAX_UPLOAD_BYTES", 32)
+    response = client.post(
+        "/api/v1/analytics/csv",
+        files={"file": ("large.csv", b"x" * 33, "text/csv")},
+    )
+    assert response.status_code == 413
+
+
 def test_token_parser_rejects_missing_or_non_bearer_authorization():
-    for value in (None, "", "Basic abc123"):
+    for value in (None, "", "Basic abc123", "Bearer   "):
         with pytest.raises(HTTPException) as error:
             api._token(value)
         assert error.value.status_code == 401
