@@ -1,0 +1,84 @@
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import UUID
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from app import main as api
+
+
+client = TestClient(api.app)
+ORG_ID = "b20d0159-dbbe-4fdb-8d04-7cce3b94c86b"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"/api/v1/analytics/imports/latest?organization_id={ORG_ID}",
+        f"/api/v1/analytics/records?organization_id={ORG_ID}",
+        f"/api/v1/analytics/records/0?organization_id={ORG_ID}",
+        f"/api/v1/analytics/reports/executive?organization_id={ORG_ID}",
+    ],
+)
+def test_saved_data_endpoints_require_bearer_token(path):
+    response = client.get(path)
+    assert response.status_code == 401
+
+
+def test_persistent_csv_upload_requires_bearer_token():
+    response = client.post(
+        "/api/v1/analytics/csv",
+        data={"organization_id": ORG_ID},
+        files={"file": ("sample.csv", b"Company_Name,Annual_Revenue_USD\nExample,100", "text/csv")},
+    )
+    assert response.status_code == 401
+
+
+def test_token_parser_rejects_missing_or_non_bearer_authorization():
+    for value in (None, "", "Basic abc123"):
+        with pytest.raises(HTTPException) as error:
+            api._token(value)
+        assert error.value.status_code == 401
+
+
+def _run_admin_check(monkeypatch, role, status_code=200):
+    class FakeAsyncClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        async def get(self, *args, **kwargs):
+            return SimpleNamespace(
+                status_code=status_code,
+                json=lambda: [{"role": role}] if status_code == 200 else [],
+            )
+
+    monkeypatch.setattr(
+        api, "_request_user", AsyncMock(return_value={"id": "6a98d139-13f9-4003-a8c4-8c5e45e67111"})
+    )
+    monkeypatch.setattr(api.httpx, "AsyncClient", lambda **kwargs: FakeAsyncClient())
+    return asyncio.run(api._require_org_admin("test-token", UUID(ORG_ID)))
+
+
+@pytest.mark.parametrize("role", ["owner", "admin"])
+def test_only_workspace_owners_and_admins_pass_import_authorization(monkeypatch, role):
+    user = _run_admin_check(monkeypatch, role)
+    assert user["id"] == "6a98d139-13f9-4003-a8c4-8c5e45e67111"
+
+
+@pytest.mark.parametrize("role", ["member", "analyst", "viewer"])
+def test_non_admin_workspace_roles_cannot_import(monkeypatch, role):
+    with pytest.raises(HTTPException) as error:
+        _run_admin_check(monkeypatch, role)
+    assert error.value.status_code == 403
+
+
+def test_membership_lookup_failure_fails_closed(monkeypatch):
+    with pytest.raises(HTTPException) as error:
+        _run_admin_check(monkeypatch, "owner", status_code=503)
+    assert error.value.status_code == 403
