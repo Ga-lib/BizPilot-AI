@@ -16,6 +16,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from xml.sax.saxutils import escape as xml_escape
 
 from app.services.analytics import analyze_frame, demo_frame, _find_column, _key, _numeric
 
@@ -146,7 +147,10 @@ async def _latest_saved_frame(token: str, organization_id: UUID) -> tuple[dict, 
 def _token(authorization: str | None) -> str:
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(401, "Sign in to access saved imports.")
-    return authorization.split(" ", 1)[1].strip()
+    token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        raise HTTPException(401, "Sign in to access saved imports.")
+    return token
 
 
 def _json_value(value):
@@ -191,7 +195,7 @@ async def analyze_csv(
 ):
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(415, "Upload a .csv file.")
-    raw = await file.read()
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(raw) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "CSV must be 10 MB or smaller.")
     try:
@@ -364,7 +368,7 @@ async def executive_report(
     story = [
         Paragraph("BizPilot AI", styles["Title"]),
         Paragraph("Executive portfolio report", styles["Heading2"]),
-        Paragraph(f"Workspace dataset: {record['filename']} · Generated {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}", styles["SmallMuted"]),
+        Paragraph(f"Workspace dataset: {xml_escape(record['filename'])} · Generated {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}", styles["SmallMuted"]),
         Spacer(1, 8),
     ]
     revenue = metrics.get("total_revenue")
