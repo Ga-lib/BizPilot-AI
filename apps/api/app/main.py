@@ -190,7 +190,7 @@ async def latest_import(
     token = authorization.split(" ", 1)[1].strip()
     await _request_user(token)
     params = {
-        "select": "id,filename,row_count,columns,metrics,monthly_revenue,created_at",
+        "select": "id,filename,storage_path,created_at",
         "organization_id": f"eq.{organization_id}",
         "order": "created_at.desc",
         "limit": "1",
@@ -210,23 +210,26 @@ async def latest_import(
     if not records:
         raise HTTPException(404, "No saved CSV imports exist for this workspace yet.")
     record = records[0]
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            stored = await client.get(
+                f"{SUPABASE_URL}/storage/v1/object/{IMPORT_BUCKET}/{record['storage_path']}",
+                headers=_auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, "Could not retrieve the saved CSV file.") from exc
+    if stored.status_code != 200:
+        raise _supabase_error(stored, "Could not retrieve the saved CSV file.")
+    try:
+        frame = pd.read_csv(io.BytesIO(stored.content))
+    except Exception as exc:
+        raise HTTPException(422, "The saved CSV could not be parsed for analysis.") from exc
+    analysis = analyze_frame(frame)
     return {
         "id": record["id"],
         "source": record["filename"],
-        "row_count": record["row_count"],
-        "columns": record["columns"],
-        "metrics": record["metrics"],
-        "monthly_revenue": record["monthly_revenue"],
-        "revenue_by_industry": record["metrics"].get("revenue_by_industry", []),
-        "revenue_by_region": record["metrics"].get("revenue_by_region", []),
-        "dataset_profile": (
-            "company_portfolio"
-            if record["metrics"].get("account_status_counts")
-            or record["metrics"].get("revenue_by_industry")
-            or record["metrics"].get("revenue_by_region")
-            else "time_series" if record["monthly_revenue"] else "general"
-        ),
         "created_at": record["created_at"],
+        **analysis,
         "persisted": True,
     }
 
