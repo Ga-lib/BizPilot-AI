@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, type ComponentType } from 'react';
+import { useEffect, useState } from 'react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Activity, ArrowUpRight, BrainCircuit, LayoutDashboard, LogOut, Upload, Users, Wallet } from 'lucide-react';
 import { createClient } from '../lib/supabase/client';
