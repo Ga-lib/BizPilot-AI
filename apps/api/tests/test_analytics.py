@@ -45,7 +45,7 @@ def test_last_order_date_is_not_misrepresented_as_revenue_time_series():
     frame = pd.DataFrame({
         'Company_Name': ['A', 'B'],
         'Annual_Revenue_USD': [100, 200],
-        'Last_Order_Date': ['2026-11-01', '2026-11-20'],
+        'Last_Order_Date': ['2026-05-01', '2026-11-20'],
     })
     result = analyze_frame(frame)
     assert result['monthly_revenue'] == []
