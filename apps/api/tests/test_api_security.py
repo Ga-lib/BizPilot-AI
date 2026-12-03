@@ -58,6 +58,8 @@ def _run_admin_check(monkeypatch, role, status_code=200):
                 json=lambda: [{"role": role}] if status_code == 200 else [],
             )
 
+    monkeypatch.setattr(api, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(api, "SUPABASE_KEY", "test-publishable-key")
     monkeypatch.setattr(
         api, "_request_user", AsyncMock(return_value={"id": "6a98d139-13f9-4003-a8c4-8c5e45e67111"})
     )
