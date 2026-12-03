@@ -2,18 +2,26 @@ from __future__ import annotations
 
 import io
 import os
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import httpx
 import pandas as pd
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi.responses import Response
 from fastapi.middleware.cors import CORSMiddleware
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_LEFT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from app.services.analytics import analyze_frame, demo_frame
+from app.services.analytics import analyze_frame, demo_frame, _find_column, _key, _numeric
 
 app = FastAPI(
     title="BizPilot AI API",
-    version="0.2.0",
+    version="0.3.0",
     description="Evidence-first, tenant-scoped business analytics API.",
 )
 origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",") if x.strip()]
@@ -86,15 +94,88 @@ async def _require_org_admin(token: str, organization_id: UUID) -> dict:
 
 def _supabase_error(response: httpx.Response, fallback: str) -> HTTPException:
     try:
-        detail = response.json().get("message") or response.json().get("hint") or fallback
+        payload = response.json()
+        detail = payload.get("message") or payload.get("hint") or fallback
     except Exception:
         detail = fallback
     return HTTPException(response.status_code if response.status_code < 500 else 502, detail)
 
 
+async def _latest_saved_frame(token: str, organization_id: UUID) -> tuple[dict, pd.DataFrame]:
+    await _request_user(token)
+    params = {
+        "select": "id,filename,storage_path,created_at",
+        "organization_id": f"eq.{organization_id}",
+        "order": "created_at.desc",
+        "limit": "1",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(
+                f"{SUPABASE_URL}/rest/v1/data_imports",
+                params=params,
+                headers=_auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, "Could not load saved imports.") from exc
+    if response.status_code != 200:
+        raise _supabase_error(response, "Could not load saved imports.")
+    records = response.json()
+    if not records:
+        raise HTTPException(404, "No saved CSV imports exist for this workspace yet.")
+    record = records[0]
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            stored = await client.get(
+                f"{SUPABASE_URL}/storage/v1/object/{IMPORT_BUCKET}/{record['storage_path']}",
+                headers=_auth_headers(token),
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, "Could not retrieve the saved CSV file.") from exc
+    if stored.status_code != 200:
+        raise _supabase_error(stored, "Could not retrieve the saved CSV file.")
+    try:
+        frame = pd.read_csv(io.BytesIO(stored.content))
+    except Exception as exc:
+        raise HTTPException(422, "The saved CSV could not be parsed for analysis.") from exc
+    if frame.empty:
+        raise HTTPException(422, "The saved CSV contains no data rows.")
+    return record, frame
+
+
+def _token(authorization: str | None) -> str:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(401, "Sign in to access saved imports.")
+    return authorization.split(" ", 1)[1].strip()
+
+
+def _json_value(value):
+    if pd.isna(value):
+        return None
+    if isinstance(value, (pd.Timestamp, datetime)):
+        return value.isoformat()
+    if hasattr(value, "item"):
+        value = value.item()
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
+def _record_columns(frame: pd.DataFrame) -> dict:
+    return {
+        "company": _find_column(frame.columns, {"company_name", "company", "customer_name", "account_name", "customer", "client_name"}),
+        "industry": _find_column(frame.columns, {"industry", "sector", "business_type"}),
+        "region": _find_column(frame.columns, {"region", "country", "market", "territory", "location"}),
+        "status": _find_column(frame.columns, {"account_status", "status", "customer_status", "subscription_status"}),
+        "revenue": _find_column(frame.columns, {"revenue", "sales", "amount", "mrr", "arr", "annual_revenue", "annual_revenue_usd", "yearly_revenue", "total_revenue", "revenue_usd", "sales_amount", "deal_value", "contract_value"}),
+        "employees": _find_column(frame.columns, {"employees", "employee_count", "staff_count", "number_of_employees"}),
+        "last_order": _find_column(frame.columns, {"last_order_date", "last_purchase_date", "last_activity_date"}),
+    }
+
+
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "bizpilot-api", "version": "0.2.0"}
+    return {"status": "ok", "service": "bizpilot-api", "version": "0.3.0"}
 
 
 @app.get("/api/v1/analytics/demo")
@@ -124,11 +205,8 @@ async def analyze_csv(
 
     analysis = analyze_frame(frame)
     if organization_id is None:
-        # Local development remains usable without persistence.
         return {"source": file.filename, **analysis}
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(401, "Sign in before importing a dataset.")
-    token = authorization.split(" ", 1)[1].strip()
+    token = _token(authorization)
     user = await _require_org_admin(token, organization_id)
 
     import_id = uuid4()
@@ -185,53 +263,174 @@ async def latest_import(
     organization_id: UUID,
     authorization: str | None = Header(default=None),
 ):
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(401, "Sign in to access saved imports.")
-    token = authorization.split(" ", 1)[1].strip()
-    await _request_user(token)
-    params = {
-        "select": "id,filename,storage_path,created_at",
-        "organization_id": f"eq.{organization_id}",
-        "order": "created_at.desc",
-        "limit": "1",
-    }
-    try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            response = await client.get(
-                f"{SUPABASE_URL}/rest/v1/data_imports",
-                params=params,
-                headers=_auth_headers(token),
-            )
-    except httpx.HTTPError as exc:
-        raise HTTPException(503, "Could not load saved imports.") from exc
-    if response.status_code != 200:
-        raise _supabase_error(response, "Could not load saved imports.")
-    records = response.json()
-    if not records:
-        raise HTTPException(404, "No saved CSV imports exist for this workspace yet.")
-    record = records[0]
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            stored = await client.get(
-                f"{SUPABASE_URL}/storage/v1/object/{IMPORT_BUCKET}/{record['storage_path']}",
-                headers=_auth_headers(token),
-            )
-    except httpx.HTTPError as exc:
-        raise HTTPException(503, "Could not retrieve the saved CSV file.") from exc
-    if stored.status_code != 200:
-        raise _supabase_error(stored, "Could not retrieve the saved CSV file.")
-    try:
-        frame = pd.read_csv(io.BytesIO(stored.content))
-    except Exception as exc:
-        raise HTTPException(422, "The saved CSV could not be parsed for analysis.") from exc
-    analysis = analyze_frame(frame)
+    record, frame = await _latest_saved_frame(_token(authorization), organization_id)
     return {
         "id": record["id"],
         "source": record["filename"],
         "created_at": record["created_at"],
-        **analysis,
+        **analyze_frame(frame),
         "persisted": True,
     }
+
+
+@app.get("/api/v1/analytics/records")
+async def list_records(
+    organization_id: UUID,
+    q: str = Query(default="", max_length=120),
+    industry: str = Query(default="", max_length=100),
+    region: str = Query(default="", max_length=100),
+    status: str = Query(default="", max_length=100),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    authorization: str | None = Header(default=None),
+):
+    record, frame = await _latest_saved_frame(_token(authorization), organization_id)
+    columns = _record_columns(frame)
+    if not columns["company"]:
+        raise HTTPException(422, "Company drilldowns require a recognized company-name column.")
+    searchable = frame.astype(str).apply(lambda col: col.str.casefold())
+    mask = pd.Series(True, index=frame.index)
+    if q.strip():
+        needle = q.strip().casefold()
+        mask &= searchable.apply(lambda col: col.str.contains(needle, regex=False, na=False)).any(axis=1)
+    for field, selected in (("industry", industry), ("region", region), ("status", status)):
+        column = columns[field]
+        if selected and column:
+            mask &= frame[column].fillna("").astype(str).str.casefold().eq(selected.casefold())
+    filtered = frame.loc[mask]
+    total = int(len(filtered))
+    start = (page - 1) * page_size
+    page_frame = filtered.iloc[start:start + page_size]
+    items = []
+    for index, row in page_frame.iterrows():
+        item = {str(key): _json_value(value) for key, value in row.items()}
+        item["record_index"] = int(index)
+        items.append(item)
+    facets = {}
+    for field in ("industry", "region", "status"):
+        column = columns[field]
+        facets[field] = sorted(frame[column].dropna().astype(str).unique().tolist()) if column else []
+    return {
+        "source": record["filename"],
+        "created_at": record["created_at"],
+        "columns": columns,
+        "facets": facets,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "items": items,
+    }
+
+
+@app.get("/api/v1/analytics/records/{record_index}")
+async def get_record(
+    record_index: int,
+    organization_id: UUID,
+    authorization: str | None = Header(default=None),
+):
+    record, frame = await _latest_saved_frame(_token(authorization), organization_id)
+    if record_index < 0 or record_index >= len(frame):
+        raise HTTPException(404, "Company record not found.")
+    columns = _record_columns(frame)
+    if not columns["company"]:
+        raise HTTPException(422, "Company drilldowns require a recognized company-name column.")
+    row = frame.iloc[record_index]
+    return {
+        "record_index": record_index,
+        "source": record["filename"],
+        "company_column": columns["company"],
+        "details": {str(key): _json_value(value) for key, value in row.items()},
+    }
+
+
+@app.get("/api/v1/analytics/reports/executive")
+async def executive_report(
+    organization_id: UUID,
+    authorization: str | None = Header(default=None),
+):
+    record, frame = await _latest_saved_frame(_token(authorization), organization_id)
+    analysis = analyze_frame(frame)
+    metrics = analysis["metrics"]
+    columns = _record_columns(frame)
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
+        topMargin=16 * mm, bottomMargin=16 * mm, title="BizPilot AI Executive Report",
+        author="BizPilot AI",
+    )
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle(name="SmallMuted", parent=styles["Normal"], fontSize=8, textColor=colors.HexColor("#64748b")))
+    styles.add(ParagraphStyle(name="Section", parent=styles["Heading2"], textColor=colors.HexColor("#176b55"), spaceBefore=12, spaceAfter=6))
+    story = [
+        Paragraph("BizPilot AI", styles["Title"]),
+        Paragraph("Executive portfolio report", styles["Heading2"]),
+        Paragraph(f"Workspace dataset: {record['filename']} · Generated {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}", styles["SmallMuted"]),
+        Spacer(1, 8),
+    ]
+    revenue = metrics.get("total_revenue")
+    kpis = [
+        ["Companies / records", f"{metrics.get('entity_count', len(frame)):,}"],
+        ["Total annual revenue" if metrics.get("revenue_label") == "Annual revenue" else "Total detected revenue", f"${revenue:,.0f}" if revenue is not None else "Not available"],
+        ["Average revenue", f"${metrics['average_revenue']:,.0f}" if metrics.get("average_revenue") is not None else "Not available"],
+        ["Active accounts", str(metrics.get("active_accounts", "Not available"))],
+        ["Pending renewals", str(metrics.get("pending_accounts", "Not available"))],
+        ["Inactive accounts", str(metrics.get("inactive_accounts", "Not available"))],
+        ["Total employees", f"{metrics['total_employees']:,}" if metrics.get("total_employees") is not None else "Not available"],
+    ]
+    story += [Paragraph("Portfolio snapshot", styles["Section"]), Table(kpis, colWidths=[70 * mm, 85 * mm])]
+    story[-1].setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f4f7f4")),
+        ("TEXTCOLOR", (0, 0), (-1, -1), colors.HexColor("#1f2937")),
+        ("FONTNAME", (0, 0), (-1, -1), "Helvetica"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("GRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#dce7df")),
+        ("PADDING", (0, 0), (-1, -1), 7),
+    ]))
+
+    def add_breakdown(title: str, entries: list[dict]):
+        if not entries:
+            return
+        story.append(Paragraph(title, styles["Section"]))
+        rows = [["Category", "Revenue"]]
+        rows.extend([[str(item["name"]), f"${float(item['revenue']):,.0f}"] for item in entries])
+        table = Table(rows, colWidths=[95 * mm, 60 * mm], repeatRows=1)
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eaf4ef")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#176b55")),
+            ("FONTNAME", (0, 0), (-1, -1), "Helvetica"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8),
+            ("ALIGN", (1, 1), (1, -1), "RIGHT"),
+            ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#dce7df")),
+            ("PADDING", (0, 0), (-1, -1), 6),
+        ]))
+        story.append(table)
+
+    add_breakdown("Revenue by industry", metrics.get("revenue_by_industry", []))
+    add_breakdown("Revenue by region", metrics.get("revenue_by_region", []))
+    status_counts = metrics.get("account_status_counts", {})
+    if status_counts:
+        story.append(Paragraph("Account status", styles["Section"]))
+        story.append(Table([["Status", "Companies"]] + [[str(k), str(v)] for k, v in status_counts.items()], colWidths=[95 * mm, 60 * mm]))
+    if metrics.get("stale_accounts_90d") is not None:
+        story.append(Paragraph(
+            f"{metrics['stale_accounts_90d']} accounts have order dates more than 90 days before the latest order date in this dataset. This is a dataset-relative signal, not a live inactivity measurement.",
+            styles["SmallMuted"],
+        ))
+    story.append(Spacer(1, 10))
+    story.append(Paragraph("Methodology and limitations", styles["Section"]))
+    story.append(Paragraph(
+        "Metrics are calculated from the latest saved CSV. No churn prediction, causal explanation, or revenue forecast is inferred when the source data does not support it.",
+        styles["SmallMuted"],
+    ))
+    story.append(Paragraph(f"Rows analyzed: {len(frame):,} · Missing cells: {metrics.get('missing_cells', 0):,}", styles["SmallMuted"]))
+    doc.build(story)
+    pdf = buffer.getvalue()
+    filename = f"bizpilot-executive-report-{datetime.now(timezone.utc).strftime('%Y%m%d')}.pdf"
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
+    )
 
 
 @app.get("/")
