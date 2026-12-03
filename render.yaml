@@ -19,7 +19,8 @@ services:
     runtime: node
     rootDir: apps/web
     buildCommand: npm install && npm run build && mkdir -p .next/standalone/.next && cp -r .next/static .next/standalone/.next/static && if [ -d public ]; then cp -r public .next/standalone/public; fi
-    startCommand: node .next/standalone/server.js
+    startCommand: HOSTNAME=0.0.0.0 node .next/standalone/server.js
+    healthCheckPath: /login
     plan: free
     envVars:
       - key: NEXT_PUBLIC_API_URL
