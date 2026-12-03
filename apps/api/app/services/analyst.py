@@ -86,7 +86,7 @@ def answer_question(frame: pd.DataFrame, question: str, filename: str) -> dict[s
     else:
         revenue_values = None
 
-    if revenue_col and industry_col and "industry" in q and any(word in q for word in ("revenue", "sales", "highest", "top", "breakdown", "generate")):
+    if revenue_col and industry_col and "industry" in q and any(word in q for word in ("revenue", "sales", "highest", "most", "top", "breakdown", "generate")):
         work = pd.DataFrame({
             "category": frame[industry_col].fillna("Unknown").astype(str).replace("", "Unknown"),
             "amount": revenue_values,
@@ -135,6 +135,20 @@ def answer_question(frame: pd.DataFrame, question: str, filename: str) -> dict[s
         values = revenue_values.dropna()
         if values.empty:
             return _unsupported(question, filename, frame)
+        if company_col and ("per company" in q or "per customer" in q):
+            work = pd.DataFrame({
+                "company": frame[company_col].fillna("Unknown").astype(str),
+                "amount": revenue_values,
+            }).dropna(subset=["amount"])
+            grouped = work.groupby("company")["amount"].sum()
+            value = float(grouped.mean())
+            count = int(len(grouped))
+            return result(
+                "average_revenue_per_company",
+                f"Average revenue per company is {_amount(value, revenue_col)} across {count:,} distinct companies.",
+                [company_col, revenue_col],
+                "Sum revenue per company, then calculate the arithmetic mean across companies.",
+            )
         value = float(values.mean())
         return result("average_revenue", f"Average revenue is {_amount(value, revenue_col)} across {len(values):,} non-empty rows.", [revenue_col], "Arithmetic mean of all non-empty revenue values.")
 
