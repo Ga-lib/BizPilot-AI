@@ -217,6 +217,15 @@ async def latest_import(
         "columns": record["columns"],
         "metrics": record["metrics"],
         "monthly_revenue": record["monthly_revenue"],
+        "revenue_by_industry": record["metrics"].get("revenue_by_industry", []),
+        "revenue_by_region": record["metrics"].get("revenue_by_region", []),
+        "dataset_profile": (
+            "company_portfolio"
+            if record["metrics"].get("account_status_counts")
+            or record["metrics"].get("revenue_by_industry")
+            or record["metrics"].get("revenue_by_region")
+            else "time_series" if record["monthly_revenue"] else "general"
+        ),
         "created_at": record["created_at"],
         "persisted": True,
     }
