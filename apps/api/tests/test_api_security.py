@@ -218,3 +218,35 @@ def test_business_analyst_endpoint_requires_bearer_token():
         json={"organization_id": ORG_ID, "question": "Which company has the highest revenue?"},
     )
     assert response.status_code == 401
+
+
+def test_anonymous_csv_analysis_is_rate_limited_per_client(monkeypatch):
+    monkeypatch.setattr(api, "_anon_csv_hits", {})
+    monkeypatch.setattr(api, "ANONYMOUS_CSV_RATE_LIMIT", 5)
+
+    for _ in range(5):
+        response = client.post(
+            "/api/v1/analytics/csv",
+            files={"file": ("sample.csv", b"Company,Revenue\nExample,100\n", "text/csv")},
+        )
+        assert response.status_code == 200
+
+    limited = client.post(
+        "/api/v1/analytics/csv",
+        files={"file": ("sample.csv", b"Company,Revenue\nExample,100\n", "text/csv")},
+    )
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) >= 1
+
+
+def test_persistent_csv_imports_are_not_subject_to_anonymous_limit(monkeypatch):
+    monkeypatch.setattr(api, "_anon_csv_hits", {"testclient": [0.0] * 5})
+    monkeypatch.setattr(api, "_enforce_anonymous_csv_rate_limit", AsyncMock(
+        side_effect=AssertionError("authenticated imports must not use anonymous limit")
+    ))
+    response = client.post(
+        "/api/v1/analytics/csv",
+        data={"organization_id": ORG_ID},
+        files={"file": ("sample.csv", b"Company,Revenue\nExample,100\n", "text/csv")},
+    )
+    assert response.status_code == 401

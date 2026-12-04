@@ -28,6 +28,7 @@ API tests cover:
 - Authentication required for saved-data endpoints and persistent uploads.
 - Rejection of missing or malformed bearer tokens.
 - The 10 MB upload limit.
+- Anonymous, non-persistent CSV analysis is limited to five requests per client IP per 60-second rolling window and returns HTTP 429 with `Retry-After` when exceeded. Persistent imports are not subject to this anonymous limit.
 - Owner/admin acceptance and member/analyst/viewer rejection.
 - Fail-closed behavior when membership lookup fails.
 - Tenant organization ID filtering on saved-import metadata queries.
@@ -50,7 +51,7 @@ The managed `supabase_admin` role still has a separate default ACL that grants `
 
 - Run CI on the hardening branch and review its result before merging.
 - Production database RLS smoke test completed using two distinct existing owner accounts and separate organizations. Under each account's authenticated JWT subject, the opposite organization's row counts were zero for organizations, memberships, imports, and Storage objects; each account saw only its own rows. This used simulated authenticated database claims, not browser-issued access tokens, so the real-session API acceptance test remains open.
-- Add API rate limiting before exposing anonymous, non-persistent CSV analysis to substantial public traffic.
+- The anonymous CSV limiter is in-process memory, so counters reset on restart and are not shared across multiple instances. It is a baseline abuse control, not distributed enforcement; use a shared Redis-compatible store before scaling beyond one instance or relying on strict quotas. On Render, the limiter prefers Cloudflare's `CF-Connecting-IP` header, then falls back to the socket peer address. Verify that traffic always reaches the service through Render/Cloudflare before relying on IP-based enforcement.
 - Do not use sensitive customer exports until the above release gates are complete.
 
 This is an application hardening review, not a formal penetration test or compliance certification.
