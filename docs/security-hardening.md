@@ -28,12 +28,18 @@ API tests cover:
 - Authentication required for saved-data endpoints and persistent uploads.
 - Rejection of missing or malformed bearer tokens.
 - The 10 MB upload limit.
-- Anonymous, non-persistent CSV analysis is limited to five requests per client IP per 60-second window and returns HTTP 429 with `Retry-After` when exceeded. Persistent imports are not subject to this anonymous limit.
+- Anonymous, non-persistent CSV analysis is limited to five requests per client IP per 60-second rolling window and returns HTTP 429 with `Retry-After` when exceeded. Persistent imports are not subject to this anonymous limit.
 - Owner/admin acceptance and member/analyst/viewer rejection.
 - Fail-closed behavior when membership lookup fails.
 - Tenant organization ID filtering on saved-import metadata queries.
 
 GitHub Actions runs API tests and a Next.js production build on relevant changes. See [TESTING.md](TESTING.md).
+
+## Default privilege hardening
+
+A follow-up migration, `20261205100000_tighten_postgres_public_default_privileges.sql`, revokes default `anon` privileges on public tables, sequences, and functions created by the `postgres` migration role. The live Supabase project confirms these three default ACLs no longer grant `anon` access.
+
+The managed `supabase_admin` role still has a separate default ACL that grants `anon` broad privileges. The available database permissions do not allow changing that role's default ACL. Any migration or tool that creates public objects as `supabase_admin` must explicitly revoke unnecessary `anon` grants from the newly created objects. Verify object grants after every schema change.
 
 ## Advisor findings and limitations
 
