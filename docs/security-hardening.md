@@ -34,6 +34,12 @@ API tests cover:
 
 GitHub Actions runs API tests and a Next.js production build on relevant changes. See [TESTING.md](TESTING.md).
 
+## Default privilege hardening
+
+A follow-up migration, `20261205100000_tighten_postgres_public_default_privileges.sql`, revokes default `anon` privileges on public tables, sequences, and functions created by the `postgres` migration role. The live Supabase project confirms these three default ACLs no longer grant `anon` access.
+
+The managed `supabase_admin` role still has a separate default ACL that grants `anon` broad privileges. The available database permissions do not allow changing that role's default ACL. Any migration or tool that creates public objects as `supabase_admin` must explicitly revoke unnecessary `anon` grants from the newly created objects. Verify object grants after every schema change.
+
 ## Advisor findings and limitations
 
 - Supabase Security Advisor currently reports leaked-password protection as disabled. The existing project is on the Free plan; this is an account-plan limitation, not something this code migration can safely change. Recheck this setting if the project plan changes.
