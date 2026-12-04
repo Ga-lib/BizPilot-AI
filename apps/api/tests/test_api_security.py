@@ -306,6 +306,8 @@ def test_persistent_csv_imports_are_not_subject_to_anonymous_limit(monkeypatch):
 
 def test_redis_lua_limit_is_atomic_across_independent_clients(monkeypatch):
     import os
+    from uuid import uuid4
+
     import redis.asyncio as redis_asyncio
 
     redis_url = os.getenv("TEST_REDIS_URL")
@@ -315,27 +317,30 @@ def test_redis_lua_limit_is_atomic_across_independent_clients(monkeypatch):
     limiter = api._distributed_rate_limit
     first_client = redis_asyncio.from_url(redis_url, decode_responses=True)
     second_client = redis_asyncio.from_url(redis_url, decode_responses=True)
-    test_ip = "redis-integration-" + str(UUID(ORG_ID))
+    key = f"bizpilot:rate-limit:integration:{uuid4().hex}"
 
     async def exercise():
-        results = []
-        for index in range(6):
-            # Alternate independent connection pools as separate API workers would.
-            monkeypatch.setattr(
-                limiter,
-                "_REDIS_CLIENT",
-                first_client if index % 2 == 0 else second_client,
+        async def attempt(redis_client, index):
+            return await redis_client.eval(
+                limiter._RATE_LIMIT_LUA,
+                1,
+                key,
+                limiter.ANONYMOUS_CSV_RATE_WINDOW_MS,
+                limiter.ANONYMOUS_CSV_RATE_LIMIT,
+                f"request-{index}",
             )
-            try:
-                await limiter.enforce_anonymous_csv_rate_limit(test_ip)
-                results.append("allowed")
-            except HTTPException as error:
-                results.append(error.status_code)
-        await first_client.aclose()
-        await second_client.aclose()
-        limiter._REDIS_CLIENT = None
-        return results
+
+        try:
+            results = await asyncio.gather(*(
+                attempt(first_client if index % 2 == 0 else second_client, index)
+                for index in range(12)
+            ))
+            return results
+        finally:
+            await first_client.aclose()
+            await second_client.aclose()
+            limiter._REDIS_CLIENT = None
 
     results = asyncio.run(exercise())
-    assert results.count("allowed") == 5
-    assert results.count(429) == 1
+    assert sum(int(result[0]) == 1 for result in results) == 5
+    assert sum(int(result[0]) == 0 for result in results) == 7
