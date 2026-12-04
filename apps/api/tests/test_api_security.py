@@ -140,3 +140,81 @@ def test_saved_import_lookup_is_scoped_to_requested_organization(monkeypatch):
     assert metadata_request["headers"]["Authorization"] == "Bearer test-access-token"
     assert record["filename"] == "tenant.csv"
     assert frame.iloc[0]["Company_Name"] == "Example"
+
+
+def test_other_tenant_import_hidden_by_rls_before_storage_read(monkeypatch):
+    requests = []
+
+    class FakeAsyncClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        async def get(self, url, **kwargs):
+            requests.append((url, kwargs))
+            return SimpleNamespace(status_code=200, json=lambda: [])
+
+    monkeypatch.setattr(api, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(api, "SUPABASE_KEY", "test-publishable-key")
+    monkeypatch.setattr(api, "_request_user", AsyncMock(return_value={"id": "account-b"}))
+    monkeypatch.setattr(api.httpx, "AsyncClient", lambda **kwargs: FakeAsyncClient())
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(api._latest_saved_frame("account-b-token", UUID(ORG_ID)))
+
+    assert error.value.status_code == 404
+    assert len(requests) == 1
+    assert "/rest/v1/data_imports" in requests[0][0]
+    assert requests[0][1]["headers"]["Authorization"] == "Bearer account-b-token"
+
+
+def test_saved_csv_storage_read_uses_callers_token_and_respects_storage_denial(monkeypatch):
+    requests = []
+
+    class FakeAsyncClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        async def get(self, url, **kwargs):
+            requests.append((url, kwargs))
+            if "/rest/v1/data_imports" in url:
+                return SimpleNamespace(
+                    status_code=200,
+                    json=lambda: [{
+                        "id": "b90a52d3-302e-49e4-a0a6-0a78cc9f7a0b",
+                        "filename": "tenant.csv",
+                        "storage_path": f"{ORG_ID}/import.csv",
+                        "created_at": "2026-12-05T00:00:00Z",
+                    }],
+                )
+            return SimpleNamespace(
+                status_code=403,
+                json=lambda: {"message": "Storage access denied by policy"},
+            )
+
+    monkeypatch.setattr(api, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(api, "SUPABASE_KEY", "test-publishable-key")
+    monkeypatch.setattr(api, "_request_user", AsyncMock(return_value={"id": "account-b"}))
+    monkeypatch.setattr(api.httpx, "AsyncClient", lambda **kwargs: FakeAsyncClient())
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(api._latest_saved_frame("account-b-token", UUID(ORG_ID)))
+
+    assert error.value.status_code == 403
+    assert len(requests) == 2
+    storage_url, storage_request = requests[1]
+    assert f"/storage/v1/object/{api.IMPORT_BUCKET}/{ORG_ID}/import.csv" in storage_url
+    assert storage_request["headers"]["Authorization"] == "Bearer account-b-token"
+
+
+def test_business_analyst_endpoint_requires_bearer_token():
+    response = client.post(
+        "/api/v1/analytics/ask",
+        json={"organization_id": ORG_ID, "question": "Which company has the highest revenue?"},
+    )
+    assert response.status_code == 401
