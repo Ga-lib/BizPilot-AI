@@ -26,7 +26,7 @@ from app.services.analyst import answer_question
 
 app = FastAPI(
     title="BizPilot AI API",
-    version="0.3.0",
+    version="0.4.0",
     description="Evidence-first, tenant-scoped business analytics API.",
     # The app does not configure an OpenTelemetry log provider. Keep native
     # request logging disabled until a compatible provider is configured.
@@ -227,7 +227,7 @@ def _record_columns(frame: pd.DataFrame) -> dict:
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "bizpilot-api", "version": "0.3.0"}
+    return {"status": "ok", "service": "bizpilot-api", "version": "0.4.0"}
 
 
 @app.get("/api/v1/analytics/demo")
@@ -243,9 +243,11 @@ async def analyze_csv(
     authorization: str | None = Header(default=None),
 ):
     if organization_id is None:
-        client_ip = request.headers.get("cf-connecting-ip") or (
-            request.client.host if request.client else "unknown"
-        )
+        # Render terminates requests directly for this service. Do not trust
+        # caller-supplied forwarding headers: clients can spoof them and evade
+        # IP-based quotas. If a trusted proxy is introduced, validate its peer
+        # address before accepting a forwarded client IP.
+        client_ip = request.client.host if request.client else "unknown"
         await _enforce_anonymous_csv_rate_limit(client_ip)
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(415, "Upload a .csv file.")
@@ -503,3 +505,10 @@ async def ask_analyst(
 @app.get("/")
 def root():
     return {"name": "BizPilot AI", "docs": "/docs", "health": "/health"}
+
+
+# Use the shared Redis-backed limiter in all API workers. This intentionally
+# replaces the legacy in-process limiter above; there is no local fallback.
+from app.services import distributed_rate_limit as _distributed_rate_limit
+
+_enforce_anonymous_csv_rate_limit = _distributed_rate_limit.enforce_anonymous_csv_rate_limit
