@@ -40,3 +40,21 @@ This is a deterministic question-to-calculation engine, not a general-purpose
 conversational LLM. Questions outside the supported patterns are declined rather
 than guessed. Forecasting and causal analysis require additional historical data
 and validated methods before they should be exposed.
+
+
+## Revenue trends and anomaly detection
+
+The analyst can calculate monthly revenue trends from transaction/reporting-period
+columns such as `month`, `period`, `transaction_date`, `invoice_date`,
+`order_date`, `sale_date`, or `payment_date`, paired with a transaction
+revenue/amount column. It aggregates transaction rows into calendar months.
+
+Anomaly checks require at least six distinct months. They use a robust
+median-absolute-deviation threshold (modified z-score above 3.5), with an
+interquartile-range fallback when the median absolute deviation is zero.
+An outlier is a review signal, not proof of fraud or an error.
+
+The engine deliberately excludes `last_order_date` and similar recency fields.
+It also excludes annual-revenue and deal-value snapshots from monthly history.
+At least three months are required for a trend. Missing periods are not filled,
+and no forecasts are generated.
