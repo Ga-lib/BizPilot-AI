@@ -256,12 +256,14 @@ def test_anonymous_csv_analysis_is_rate_limited_per_client():
         response = client.post(
             "/api/v1/analytics/csv",
             files={"file": ("sample.csv", b"Company,Revenue\nExample,100\n", "text/csv")},
+            headers={"CF-Connecting-IP": f"198.51.100.{_ + 1}"},
         )
         assert response.status_code == 200
 
     limited = client.post(
         "/api/v1/analytics/csv",
         files={"file": ("sample.csv", b"Company,Revenue\nExample,100\n", "text/csv")},
+        headers={"CF-Connecting-IP": "203.0.113.99"},
     )
     assert limited.status_code == 429
     assert int(limited.headers["Retry-After"]) >= 1
