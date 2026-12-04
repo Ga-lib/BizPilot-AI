@@ -227,13 +227,13 @@ def test_anonymous_csv_analysis_is_rate_limited_per_client(monkeypatch):
     for _ in range(5):
         response = client.post(
             "/api/v1/analytics/csv",
-            files={"file": ("sample.csv", b"Company,Revenue\\nExample,100\\n", "text/csv")},
+            files={"file": ("sample.csv", b"Company,Revenue\nExample,100\n", "text/csv")},
         )
         assert response.status_code == 200
 
     limited = client.post(
         "/api/v1/analytics/csv",
-        files={"file": ("sample.csv", b"Company,Revenue\\nExample,100\\n", "text/csv")},
+        files={"file": ("sample.csv", b"Company,Revenue\nExample,100\n", "text/csv")},
     )
     assert limited.status_code == 429
     assert int(limited.headers["Retry-After"]) >= 1
@@ -247,6 +247,6 @@ def test_persistent_csv_imports_are_not_subject_to_anonymous_limit(monkeypatch):
     response = client.post(
         "/api/v1/analytics/csv",
         data={"organization_id": ORG_ID},
-        files={"file": ("sample.csv", b"Company,Revenue\\nExample,100\\n", "text/csv")},
+        files={"file": ("sample.csv", b"Company,Revenue\nExample,100\n", "text/csv")},
     )
     assert response.status_code == 401
