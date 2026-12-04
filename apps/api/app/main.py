@@ -510,4 +510,3 @@ def root():
 from app.services import distributed_rate_limit as _distributed_rate_limit
 
 _enforce_anonymous_csv_rate_limit = _distributed_rate_limit.enforce_anonymous_csv_rate_limit
-app.add_event_handler("shutdown", _distributed_rate_limit.close_redis_client)
