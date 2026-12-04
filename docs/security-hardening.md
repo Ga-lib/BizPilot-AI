@@ -18,7 +18,7 @@ This audit and the accompanying migration apply only to the dedicated BizPilot-A
 
 ## Least-privilege migration
 
-The security review found that the `anon` role had broad table grants on public application tables, even though RLS policies did not allow anonymous rows. The migration `202612040001_least_privilege_grants_and_fk_indexes.sql` revokes those anonymous table privileges and removes TRUNCATE, REFERENCES, and TRIGGER privileges from authenticated users. Existing row-level CRUD privileges remain subject to RLS.
+The security review found that the `anon` role had broad table grants on public application tables, even though RLS policies did not allow anonymous rows. The migration `20261204050146_least_privilege_grants_and_fk_indexes.sql` revokes those anonymous table privileges and removes TRUNCATE, REFERENCES, and TRIGGER privileges from authenticated users. Existing row-level CRUD privileges remain subject to RLS.
 
 The same migration adds indexes for six foreign keys reported by the Supabase performance advisor. This avoids avoidable scans when related rows are joined or deleted.
 
