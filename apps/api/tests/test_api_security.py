@@ -32,7 +32,7 @@ def test_persistent_csv_upload_requires_bearer_token():
     response = client.post(
         "/api/v1/analytics/csv",
         data={"organization_id": ORG_ID},
-        files={"file": ("sample.csv", b"Company_Name,Annual_Revenue_USD\\nExample,100", "text/csv")},
+        files={"file": ("sample.csv", b"Company_Name,Annual_Revenue_USD\nExample,100", "text/csv")},
     )
     assert response.status_code == 401
 
@@ -121,7 +121,7 @@ def test_saved_import_lookup_is_scoped_to_requested_organization(monkeypatch):
                 )
             return SimpleNamespace(
                 status_code=200,
-                content=b"Company_Name,Annual_Revenue_USD\\nExample,100\\n",
+                content=b"Company_Name,Annual_Revenue_USD\nExample,100\n",
             )
 
     monkeypatch.setattr(api, "SUPABASE_URL", "https://example.supabase.co")
