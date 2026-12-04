@@ -38,7 +38,7 @@ GitHub Actions runs API tests and a Next.js production build on relevant changes
 
 - Supabase Security Advisor currently reports leaked-password protection as disabled. The existing project is on the Free plan; this is an account-plan limitation, not something this code migration can safely change. Recheck this setting if the project plan changes.
 - The performance advisor reported six unindexed foreign keys; the migration adds the corresponding indexes. It also reports several low-usage indexes. Keep those until representative production query volume exists; do not drop indexes based on a tiny development dataset.
-- Revoking current anonymous grants does not rewrite managed global default privileges. Future migrations that create public tables must explicitly grant only required roles and revoke `anon` access. Verify grants after every schema change.
+- Default privileges for tables created by the `postgres` migration role are also hardened. The managed `supabase_admin` default ACL still grants `anon` broad table privileges; changing that ACL was rejected by the available database permissions. If a future migration creates public tables as `supabase_admin`, explicitly revoke `anon` and unnecessary table privileges in that migration. Verify grants after every schema change.
 
 ## Remaining release gates
 
