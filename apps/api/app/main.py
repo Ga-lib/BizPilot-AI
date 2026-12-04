@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import os
+import time
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import httpx
 import pandas as pd
-from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
@@ -43,6 +45,42 @@ SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
 IMPORT_BUCKET = "bizpilot-imports"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+ANONYMOUS_CSV_RATE_LIMIT = 5
+ANONYMOUS_CSV_RATE_WINDOW_SECONDS = 60
+_anon_csv_hits: dict[str, list[float]] = {}
+_anon_csv_lock = asyncio.Lock()
+
+
+async def _enforce_anonymous_csv_rate_limit(client_ip: str) -> None:
+    """Apply a per-process fixed-window limit to non-persistent CSV analysis."""
+    now = time.monotonic()
+    async with _anon_csv_lock:
+        recent = [
+            hit for hit in _anon_csv_hits.get(client_ip, [])
+            if now - hit < ANONYMOUS_CSV_RATE_WINDOW_SECONDS
+        ]
+        if len(recent) >= ANONYMOUS_CSV_RATE_LIMIT:
+            retry_after = max(
+                1,
+                int(ANONYMOUS_CSV_RATE_WINDOW_SECONDS - (now - recent[0])) + 1,
+            )
+            _anon_csv_hits[client_ip] = recent
+            raise HTTPException(
+                429,
+                "Too many anonymous CSV analyses. Please try again shortly.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        recent.append(now)
+        _anon_csv_hits[client_ip] = recent
+
+        # Keep abandoned client keys from growing without bound.
+        if len(_anon_csv_hits) > 10_000:
+            expired = [
+                key for key, hits in _anon_csv_hits.items()
+                if not hits or now - hits[-1] >= ANONYMOUS_CSV_RATE_WINDOW_SECONDS
+            ]
+            for key in expired:
+                _anon_csv_hits.pop(key, None)
 
 
 class AnalystRequest(BaseModel):
@@ -199,10 +237,14 @@ def demo_analytics():
 
 @app.post("/api/v1/analytics/csv")
 async def analyze_csv(
+    request: Request,
     file: UploadFile = File(...),
     organization_id: UUID | None = Form(default=None),
     authorization: str | None = Header(default=None),
 ):
+    if organization_id is None:
+        client_ip = request.client.host if request.client else "unknown"
+        await _enforce_anonymous_csv_rate_limit(client_ip)
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(415, "Upload a .csv file.")
     raw = await file.read(MAX_UPLOAD_BYTES + 1)
