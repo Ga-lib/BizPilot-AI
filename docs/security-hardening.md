@@ -43,7 +43,7 @@ GitHub Actions runs API tests and a Next.js production build on relevant changes
 ## Remaining release gates
 
 - Run CI on the hardening branch and review its result before merging.
-- Test tenant isolation again with two independent browser sessions and real access tokens.
+- Production database RLS smoke test completed using two distinct existing owner accounts and separate organizations. Under each account's authenticated JWT subject, the opposite organization's row counts were zero for organizations, memberships, imports, and Storage objects; each account saw only its own rows. This used simulated authenticated database claims, not browser-issued access tokens, so the real-session API acceptance test remains open.
 - Add API rate limiting before exposing anonymous, non-persistent CSV analysis to substantial public traffic.
 - Do not use sensitive customer exports until the above release gates are complete.
 
