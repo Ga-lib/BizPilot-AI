@@ -243,9 +243,11 @@ async def analyze_csv(
     authorization: str | None = Header(default=None),
 ):
     if organization_id is None:
-        client_ip = request.headers.get("cf-connecting-ip") or (
-            request.client.host if request.client else "unknown"
-        )
+        # Render terminates requests directly for this service. Do not trust
+        # caller-supplied forwarding headers: clients can spoof them and evade
+        # IP-based quotas. If a trusted proxy is introduced, validate its peer
+        # address before accepting a forwarded client IP.
+        client_ip = request.client.host if request.client else "unknown"
         await _enforce_anonymous_csv_rate_limit(client_ip)
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(415, "Upload a .csv file.")
