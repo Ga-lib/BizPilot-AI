@@ -2,54 +2,49 @@
 
 ## Scope
 
-This checklist applies only to the dedicated BizPilot-AI Supabase project
-(`qvetldiesupaesyaeofb`) and the `Ga-lib/BizPilot-AI` repository.
-It does not authorize changes to other projects or services.
+This audit and the accompanying migration apply only to the dedicated BizPilot-AI Supabase project (`qvetldiesupaesyaeofb`) and `Ga-lib/BizPilot-AI`. No other Supabase project, Render service, or repository is in scope.
 
-## Verified database isolation
+## Verified controls
 
-A read-only PostgreSQL role simulation was run for each of the two existing
-organization owners. Each test ran inside a transaction and was rolled back.
+- RLS is enabled on all seven public application tables.
+- Organization-owned data policies check membership through private helper functions.
+- Admin-only write policies use owner/admin role checks.
+- Private CSV Storage policies independently check organization membership or admin role based on the organization UUID in the object path.
+- The API validates bearer tokens with Supabase Auth.
+- Persistent CSV imports require owner/admin membership.
+- Saved imports, records, drilldowns, analyst answers, and PDF reports use the caller's JWT for Supabase reads.
+- The workspace creation RPC exposed in `public` is SECURITY INVOKER; privileged creation is isolated in the non-exposed `private` schema with an explicit authenticated-user check and empty search path.
+- Private helper functions are SECURITY DEFINER, live outside exposed schemas, use an empty search path, and are executable by authenticated users only.
 
-For both accounts, the authenticated role could see:
-- Exactly one organization and one membership.
-- Exactly one import record.
-- Exactly one object in the private `bizpilot-imports` bucket.
-- Zero rows or objects belonging to the other organization.
+## Least-privilege migration
 
-This verifies the current RLS policies against the existing two-tenant fixture.
-It is not a substitute for a full end-to-end test using independent browser
-sessions and real access tokens.
+The security review found that the `anon` role had broad table grants on public application tables, even though RLS policies did not allow anonymous rows. The migration `20261204050146_least_privilege_grants_and_fk_indexes.sql` revokes those anonymous table privileges and removes TRUNCATE, REFERENCES, and TRIGGER privileges from authenticated users. Existing row-level CRUD privileges remain subject to RLS.
 
-## API authorization
+The same migration adds indexes for six foreign keys reported by the Supabase performance advisor. This avoids avoidable scans when related rows are joined or deleted.
 
-The FastAPI API verifies the Supabase user from the bearer token. Persistent
-CSV uploads additionally require the user to have the `owner` or `admin`
-role in the requested organization. Saved imports, company records, drilldowns,
-and PDF reports require a bearer token and rely on Supabase RLS for tenant
-scoping.
+## Automated checks
 
-Automated regression tests cover:
-- Authentication required for saved-data endpoints.
-- Authentication required for persistent CSV uploads.
-- Owner/admin roles accepted for imports.
-- Member/analyst/viewer roles rejected for imports.
-- Membership lookup errors fail closed.
+API tests cover:
+- Authentication required for saved-data endpoints and persistent uploads.
+- Rejection of missing or malformed bearer tokens.
+- The 10 MB upload limit.
+- Owner/admin acceptance and member/analyst/viewer rejection.
+- Fail-closed behavior when membership lookup fails.
+- Tenant organization ID filtering on saved-import metadata queries.
 
-## Supabase leaked-password protection limitation
+GitHub Actions runs API tests and a Next.js production build on relevant changes. See [TESTING.md](TESTING.md).
 
-The Supabase Security Advisor reports that leaked-password protection is
-disabled. Supabase documents this feature as available on the Pro plan and
-above. BizPilot is currently kept on the Free plan, so this setting cannot be
-enabled without a paid-plan upgrade. No upgrade has been made or is recommended
-just to clear this warning.
+## Advisor findings and limitations
 
-If the project is upgraded independently in the future, enable it under
-Authentication -> Settings -> Password Security -> Leaked password protection,
-then recheck the Security Advisor.
+- Supabase Security Advisor currently reports leaked-password protection as disabled. The existing project is on the Free plan; this is an account-plan limitation, not something this code migration can safely change. Recheck this setting if the project plan changes.
+- The performance advisor reported six unindexed foreign keys; the migration adds the corresponding indexes. It also reports several low-usage indexes. Keep those until representative production query volume exists; do not drop indexes based on a tiny development dataset.
+- Default privileges for tables created by the `postgres` migration role are also hardened. The managed `supabase_admin` default ACL still grants `anon` broad table privileges; changing that ACL was rejected by the available database permissions. If a future migration creates public tables as `supabase_admin`, explicitly revoke `anon` and unnecessary table privileges in that migration. Verify grants after every schema change.
 
-## Release gate
+## Remaining release gates
 
-Run the API test workflow and web checks before merging. Do not deploy a
-security change directly to production without reviewing the pull request and
-the CI results.
+- Run CI on the hardening branch and review its result before merging.
+- Test tenant isolation again with two independent browser sessions and real access tokens.
+- Add API rate limiting before exposing anonymous, non-persistent CSV analysis to substantial public traffic.
+- Do not use sensitive customer exports until the above release gates are complete.
+
+This is an application hardening review, not a formal penetration test or compliance certification.

@@ -1,57 +1,68 @@
 # BizPilot AI
 
-An AI-assisted business intelligence workspace for SaaS teams.
+An evidence-first business intelligence workspace for company and SaaS operations.
 
-> **Status:** Foundation / MVP in active development.
+**Live app:** https://bizpilot-web-mjyi.onrender.com  
+**API health:** https://bizpilot-api-mjyi.onrender.com/health  
+**Repository:** https://github.com/Ga-lib/BizPilot-AI
 
-BizPilot AI turns operational business data into explainable metrics, forecasts, customer-risk signals, and decision support. The first release prioritizes reliable analytics and transparent calculations. LLM features are optional and never required for core reporting.
+## What it does
 
-## Product principles
+BizPilot AI lets an authenticated workspace import a CSV and inspect its business data through a dashboard.
 
-- **Evidence first:** every metric and recommendation should be traceable to source records.
-- **Tenant isolation:** every customer workspace is isolated by Supabase Row Level Security (RLS).
-- **Human approval:** external or destructive actions require explicit approval.
-- **Free-tier first:** local development and the core analytics path must not depend on paid AI APIs.
-- **No fabricated numbers:** missing data is shown as unavailable, never silently guessed.
+- Revenue, account-status, employee, industry, and regional summaries.
+- CSV import with a 10 MB and 100-column limit.
+- Persistent imports in a private Supabase Storage bucket.
+- Search, industry/region/status filters, and company-level drilldowns.
+- Evidence-first Business Analyst answers with source filename, source columns, row count, and calculation notes.
+- Executive PDF report generation.
+- Dataset-relative business signals, clearly distinguished from live predictions.
 
-## Planned stack
+Core metrics are calculated deterministically with Pandas. The first Business Analyst release maps supported questions to calculations; it is not a general-purpose LLM and does not invent unsupported forecasts or causal claims.
+
+## Architecture
 
 | Layer | Technology |
 |---|---|
-| Web app | Next.js, TypeScript, Tailwind CSS |
-| API | Python, FastAPI, Pydantic |
-| Data and auth | Supabase (managed Postgres, Auth, Storage, RLS) |
-| Analytics | Pandas, NumPy, scikit-learn, Statsmodels |
-| ML experiments | Kaggle Notebooks; optional Hugging Face |
-| Charts | Recharts |
-| Source control | GitHub |
+| Frontend | Next.js 14, React, TypeScript, Tailwind CSS, Recharts |
+| API | Python 3.11+, FastAPI, Pandas, NumPy |
+| Auth and data | Supabase Auth, Postgres, Storage, Row Level Security |
+| Hosting | Render |
+| CI | GitHub Actions |
 
-## Initial modules
-
-1. Revenue intelligence: MRR, ARR, churn, retention, and revenue movement.
-2. Customer intelligence: customer health and churn-risk indicators.
-3. Product intelligence: usage trends and engagement.
-4. Forecasting and anomaly detection.
-5. Support-ticket themes and sentiment (later phase).
-6. AI Business Copilot with evidence-grounded answers (optional provider).
-7. Approval-based recommendations and automation (later phase).
+See [architecture](docs/ARCHITECTURE.md), [setup](docs/SETUP.md), and [testing](docs/TESTING.md).
 
 ## Repository layout
 
-- `apps/web` — Next.js dashboard.
-- `apps/api` — FastAPI application and analytics services.
-- `supabase/migrations` — database schema, indexes, and RLS policies.
-- `ml/notebooks` — reproducible Kaggle-friendly experiments.
-- `docs` — architecture, setup, security, and deployment notes.
+- `apps/web` — authenticated Next.js dashboard.
+- `apps/api` — FastAPI endpoints and deterministic analytics.
+- `supabase/migrations` — tenant schema, RLS policies, Storage policies, and indexes.
+- `docs` — architecture, setup, security, testing, and product roadmap.
+- `ml/notebooks` — reserved for reproducible ML experiments.
 
-## Development status
+## Security model
 
-The repository is being built in milestones. The first milestone establishes the API, dashboard shell, Supabase schema, sample data, and test scaffolding. Deployment credentials are intentionally not committed.
+- Browser code uses only the Supabase publishable key.
+- API endpoints verify Supabase bearer tokens before accessing saved workspace data.
+- Workspace membership and role checks are enforced by Supabase RLS.
+- Raw CSV files live in a private bucket with organization-scoped Storage policies.
+- Persistent CSV imports require an owner/admin role.
+- Anonymous access to application tables is revoked; RLS remains the tenant boundary.
+- Never commit service-role keys, database passwords, production exports, or other secrets.
 
-## Security
+The current release is an MVP, not a certified production security product. Review [security hardening and known limitations](docs/security-hardening.md) before using sensitive business data.
 
-Never commit API keys, Supabase service-role keys, database passwords, customer exports, or production secrets. Use environment variables in each hosting provider. The browser must only receive the Supabase publishable/anon key; privileged keys stay on the server.
+## Run locally
+
+Follow [docs/SETUP.md](docs/SETUP.md) for environment variables and commands. Run API tests with:
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+The web build and API tests run through GitHub Actions on relevant changes.
 
 ## License
 
-To be decided.
+No open-source license has been selected yet. All rights reserved unless a license is added.

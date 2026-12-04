@@ -11,6 +11,8 @@ from app import main as api
 
 
 client = TestClient(api.app)
+# Security regression coverage for authenticated, tenant-scoped saved data.
+# Keep this suite in CI whenever the security migration changes.
 ORG_ID = "b20d0159-dbbe-4fdb-8d04-7cce3b94c86b"
 
 
@@ -70,7 +72,9 @@ def _run_admin_check(monkeypatch, role, status_code=200):
     monkeypatch.setattr(api, "SUPABASE_URL", "https://example.supabase.co")
     monkeypatch.setattr(api, "SUPABASE_KEY", "test-publishable-key")
     monkeypatch.setattr(
-        api, "_request_user", AsyncMock(return_value={"id": "6a98d139-13f9-4003-a8c4-8c5e45e67111"})
+        api,
+        "_request_user",
+        AsyncMock(return_value={"id": "6a98d139-13f9-4003-a8c4-8c5e45e67111"}),
     )
     monkeypatch.setattr(api.httpx, "AsyncClient", lambda **kwargs: FakeAsyncClient())
     return asyncio.run(api._require_org_admin("test-token", UUID(ORG_ID)))
@@ -93,3 +97,46 @@ def test_membership_lookup_failure_fails_closed(monkeypatch):
     with pytest.raises(HTTPException) as error:
         _run_admin_check(monkeypatch, "owner", status_code=503)
     assert error.value.status_code == 403
+
+
+def test_saved_import_lookup_is_scoped_to_requested_organization(monkeypatch):
+    requests = []
+
+    class FakeAsyncClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+        async def get(self, url, **kwargs):
+            requests.append((url, kwargs))
+            if "/rest/v1/data_imports" in url:
+                return SimpleNamespace(
+                    status_code=200,
+                    json=lambda: [{
+                        "id": "b90a52d3-302e-49e4-a0a6-0a78cc9f7a0b",
+                        "filename": "tenant.csv",
+                        "storage_path": f"{ORG_ID}/import.csv",
+                        "created_at": "2026-12-04T00:00:00Z",
+                    }],
+                )
+            return SimpleNamespace(
+                status_code=200,
+                content=b"Company_Name,Annual_Revenue_USD\nExample,100\n",
+            )
+
+    monkeypatch.setattr(api, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(api, "SUPABASE_KEY", "test-publishable-key")
+    monkeypatch.setattr(api, "_request_user", AsyncMock(return_value={"id": "test-user"}))
+    monkeypatch.setattr(api.httpx, "AsyncClient", lambda **kwargs: FakeAsyncClient())
+
+    record, frame = asyncio.run(api._latest_saved_frame("test-access-token", UUID(ORG_ID)))
+
+    metadata_url, metadata_request = next(
+        item for item in requests if "/rest/v1/data_imports" in item[0]
+    )
+    assert metadata_request["params"]["organization_id"] == f"eq.{ORG_ID}"
+    assert metadata_request["headers"]["Authorization"] == "Bearer test-access-token"
+    assert record["filename"] == "tenant.csv"
+    assert frame.iloc[0]["Company_Name"] == "Example"
