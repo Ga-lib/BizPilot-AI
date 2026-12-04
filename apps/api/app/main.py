@@ -26,6 +26,9 @@ app = FastAPI(
     title="BizPilot AI API",
     version="0.3.0",
     description="Evidence-first, tenant-scoped business analytics API.",
+    # The app does not configure an OpenTelemetry log provider. Keep native
+    # request logging disabled until a compatible provider is configured.
+    telemetry={"logs": False},
 )
 origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",") if x.strip()]
 app.add_middleware(
