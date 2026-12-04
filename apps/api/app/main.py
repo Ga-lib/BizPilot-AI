@@ -26,7 +26,7 @@ from app.services.analyst import answer_question
 
 app = FastAPI(
     title="BizPilot AI API",
-    version="0.3.0",
+    version="0.4.0",
     description="Evidence-first, tenant-scoped business analytics API.",
     # The app does not configure an OpenTelemetry log provider. Keep native
     # request logging disabled until a compatible provider is configured.
@@ -227,7 +227,7 @@ def _record_columns(frame: pd.DataFrame) -> dict:
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "bizpilot-api", "version": "0.3.0"}
+    return {"status": "ok", "service": "bizpilot-api", "version": "0.4.0"}
 
 
 @app.get("/api/v1/analytics/demo")
@@ -503,3 +503,11 @@ async def ask_analyst(
 @app.get("/")
 def root():
     return {"name": "BizPilot AI", "docs": "/docs", "health": "/health"}
+
+
+# Use the shared Redis-backed limiter in all API workers. This intentionally
+# replaces the legacy in-process limiter above; there is no local fallback.
+from app.services import distributed_rate_limit as _distributed_rate_limit
+
+_enforce_anonymous_csv_rate_limit = _distributed_rate_limit.enforce_anonymous_csv_rate_limit
+app.add_event_handler("shutdown", _distributed_rate_limit.close_redis_client)
