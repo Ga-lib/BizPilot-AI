@@ -8,6 +8,12 @@ revoke all privileges on all tables in schema public from anon;
 -- not need table-wide truncate, trigger, or reference privileges.
 revoke truncate, references, trigger on all tables in schema public from authenticated;
 
+-- Harden future tables created by the postgres migration role as well.
+alter default privileges for role postgres in schema public
+  revoke all on tables from anon;
+alter default privileges for role postgres in schema public
+  revoke truncate, references, trigger on tables from authenticated;
+
 -- Cover foreign keys reported by the Supabase performance advisor.
 create index if not exists idx_organizations_created_by
   on public.organizations (created_by);
