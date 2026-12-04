@@ -301,3 +301,41 @@ def test_persistent_csv_imports_are_not_subject_to_anonymous_limit(monkeypatch):
         files={"file": ("sample.csv", b"Company,Revenue\nExample,100\n", "text/csv")},
     )
     assert response.status_code == 401
+
+
+
+def test_redis_lua_limit_is_atomic_across_independent_clients(monkeypatch):
+    import os
+    import redis.asyncio as redis_asyncio
+
+    redis_url = os.getenv("TEST_REDIS_URL")
+    if not redis_url:
+        pytest.skip("Set TEST_REDIS_URL to run the real Redis integration test.")
+
+    limiter = api._distributed_rate_limit
+    first_client = redis_asyncio.from_url(redis_url, decode_responses=True)
+    second_client = redis_asyncio.from_url(redis_url, decode_responses=True)
+    test_ip = "redis-integration-" + str(UUID(ORG_ID))
+
+    async def exercise():
+        results = []
+        for index in range(6):
+            # Alternate independent connection pools as separate API workers would.
+            monkeypatch.setattr(
+                limiter,
+                "_REDIS_CLIENT",
+                first_client if index % 2 == 0 else second_client,
+            )
+            try:
+                await limiter.enforce_anonymous_csv_rate_limit(test_ip)
+                results.append("allowed")
+            except HTTPException as error:
+                results.append(error.status_code)
+        await first_client.aclose()
+        await second_client.aclose()
+        limiter._REDIS_CLIENT = None
+        return results
+
+    results = asyncio.run(exercise())
+    assert results.count("allowed") == 5
+    assert results.count(429) == 1
