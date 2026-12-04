@@ -12,6 +12,7 @@ from app import main as api
 
 client = TestClient(api.app)
 # Security regression coverage for authenticated, tenant-scoped saved data.
+# Keep this suite in CI whenever the security migration changes.
 ORG_ID = "b20d0159-dbbe-4fdb-8d04-7cce3b94c86b"
 
 
