@@ -1,4 +1,6 @@
 import asyncio
+import math
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID
@@ -6,14 +8,43 @@ from uuid import UUID
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app import main as api
 
 
 client = TestClient(api.app)
 # Security regression coverage for authenticated, tenant-scoped saved data.
-# Keep this suite in CI whenever the security migration changes.
 ORG_ID = "b20d0159-dbbe-4fdb-8d04-7cce3b94c86b"
+
+
+class FakeRedis:
+    """Shared Redis-like store for deterministic endpoint tests."""
+
+    def __init__(self):
+        self.hits = {}
+
+    async def eval(self, script, numkeys, key, window_ms, limit, member):
+        assert numkeys == 1
+        assert "redis.call('TIME')" in script
+        now = time.monotonic() * 1000
+        recent = [
+            hit for hit in self.hits.get(key, [])
+            if now - hit < int(window_ms)
+        ]
+        if len(recent) >= int(limit):
+            retry_after = max(1, math.ceil((recent[0] + int(window_ms) - now) / 1000))
+            self.hits[key] = recent
+            return [0, retry_after]
+        recent.append(now)
+        self.hits[key] = recent
+        return [1, 0]
+
+
+@pytest.fixture(autouse=True)
+def fake_shared_redis(monkeypatch):
+    monkeypatch.setenv("REDIS_URL", "redis://redis.test:6379/0")
+    monkeypatch.setattr(api._distributed_rate_limit, "_REDIS_CLIENT", FakeRedis())
 
 
 @pytest.mark.parametrize(
@@ -220,10 +251,7 @@ def test_business_analyst_endpoint_requires_bearer_token():
     assert response.status_code == 401
 
 
-def test_anonymous_csv_analysis_is_rate_limited_per_client(monkeypatch):
-    monkeypatch.setattr(api, "_anon_csv_hits", {})
-    monkeypatch.setattr(api, "ANONYMOUS_CSV_RATE_LIMIT", 5)
-
+def test_anonymous_csv_analysis_is_rate_limited_per_client():
     for _ in range(5):
         response = client.post(
             "/api/v1/analytics/csv",
@@ -239,8 +267,31 @@ def test_anonymous_csv_analysis_is_rate_limited_per_client(monkeypatch):
     assert int(limited.headers["Retry-After"]) >= 1
 
 
+def test_redis_outage_fails_closed(monkeypatch):
+    class BrokenRedis:
+        async def eval(self, *args, **kwargs):
+            raise RedisConnectionError("redis unavailable")
+
+    monkeypatch.setattr(api._distributed_rate_limit, "_REDIS_CLIENT", BrokenRedis())
+    response = client.post(
+        "/api/v1/analytics/csv",
+        files={"file": ("sample.csv", b"Company,Revenue\nExample,100\n", "text/csv")},
+    )
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "5"
+
+
+def test_missing_redis_url_fails_closed(monkeypatch):
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    monkeypatch.setattr(api._distributed_rate_limit, "_REDIS_CLIENT", None)
+    response = client.post(
+        "/api/v1/analytics/csv",
+        files={"file": ("sample.csv", b"Company,Revenue\nExample,100\n", "text/csv")},
+    )
+    assert response.status_code == 503
+
+
 def test_persistent_csv_imports_are_not_subject_to_anonymous_limit(monkeypatch):
-    monkeypatch.setattr(api, "_anon_csv_hits", {"testclient": [0.0] * 5})
     monkeypatch.setattr(api, "_enforce_anonymous_csv_rate_limit", AsyncMock(
         side_effect=AssertionError("authenticated imports must not use anonymous limit")
     ))
