@@ -65,4 +65,4 @@ The web build and API tests run through GitHub Actions on relevant changes.
 
 ## License
 
-No open-source license has been selected yet. All rights reserved unless a license is added.
+MIT, see [LICENSE](LICENSE).
