@@ -6,6 +6,7 @@ from typing import Any
 import pandas as pd
 
 from app.services.analytics import _find_column, _key, _numeric
+from app.services.time_series import answer_time_series_question
 
 
 REVENUE_ALIASES = {
@@ -57,6 +58,9 @@ def _unsupported(question: str, filename: str, frame: pd.DataFrame) -> dict[str,
 
 def answer_question(frame: pd.DataFrame, question: str, filename: str) -> dict[str, Any]:
     question = question.strip()
+    time_series_result = answer_time_series_question(frame, question, filename)
+    if time_series_result is not None:
+        return time_series_result
     if not question:
         return _unsupported(question, filename, frame)
 

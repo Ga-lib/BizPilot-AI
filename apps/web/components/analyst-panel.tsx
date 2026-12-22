@@ -26,6 +26,8 @@ const suggestions = [
   'Which industry has the highest revenue?',
   'How many active accounts?',
   'What is the total employee count?',
+  'Show monthly revenue trend',
+  'Find unusual revenue months',
 ];
 
 export function AnalystPanel({ organizationId }: { organizationId: string }) {

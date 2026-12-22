@@ -76,3 +76,46 @@ def test_analyst_endpoint_requires_authentication():
         json={"organization_id": "b20d0159-dbbe-4fdb-8d04-7cce3b94c86b", "question": "Total revenue?"},
     )
     assert response.status_code == 401
+
+
+
+def test_monthly_revenue_trend_uses_transaction_dates_and_aggregates_months():
+    frame = pd.DataFrame({
+        "Transaction_Date": ["2026-01-02", "2026-01-18", "2026-02-05", "2026-03-11"],
+        "Transaction_Amount": [100, 150, 200, 250],
+    })
+    result = answer_question(frame, "Show monthly revenue trend", "transactions.csv")
+    assert result["supported"] is True
+    assert result["intent"] == "monthly_revenue_trend"
+    assert "2026-01: 250.00" in result["answer"]
+    assert "2026-03: 250.00" in result["answer"]
+    assert result["evidence"]["columns_used"] == ["Transaction_Date", "Transaction_Amount"]
+
+
+def test_last_order_date_and_annual_revenue_are_not_misread_as_sales_history():
+    frame = portfolio_frame()
+    result = answer_question(frame, "Show monthly revenue trend", "portfolio.csv")
+    assert result["supported"] is False
+    assert result["intent"] == "unsupported_time_series"
+    assert "last-order date" in result["answer"]
+
+
+def test_monthly_anomaly_detection_requires_six_months_and_flags_extreme_month():
+    frame = pd.DataFrame({
+        "Month": [f"2026-{month:02d}" for month in range(1, 9)],
+        "Revenue": [100, 102, 98, 101, 99, 103, 100, 900],
+    })
+    result = answer_question(frame, "Find revenue anomalies", "monthly.csv")
+    assert result["supported"] is True
+    assert result["intent"] == "monthly_revenue_anomalies"
+    assert "2026-08" in result["answer"]
+
+
+def test_anomaly_detection_declines_short_history():
+    frame = pd.DataFrame({
+        "Month": ["2026-01", "2026-02", "2026-03"],
+        "Revenue": [100, 110, 105],
+    })
+    result = answer_question(frame, "Find unusual revenue months", "short.csv")
+    assert result["supported"] is False
+    assert result["intent"] == "insufficient_time_series"
