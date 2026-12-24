@@ -24,7 +24,7 @@ Core metrics are calculated deterministically with Pandas. The first Business An
 
 | Layer | Technology |
 |---|---|
-| Frontend | Next.js 14, React, TypeScript, Tailwind CSS, Recharts |
+| Frontend | Next.js 16, React, TypeScript, Tailwind CSS, Recharts |
 | API | Python 3.11+, FastAPI, Pandas, NumPy |
 | Auth and data | Supabase Auth, Postgres, Storage, Row Level Security |
 | Hosting | Render |

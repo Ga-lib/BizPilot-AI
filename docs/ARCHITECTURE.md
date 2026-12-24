@@ -15,7 +15,7 @@ Browser (Next.js)
 
 ### Frontend
 
-- Next.js 14 App Router with TypeScript.
+- Next.js 16 App Router with TypeScript.
 - Supabase SSR cookie sessions and middleware claim validation.
 - Dashboard, CSV upload, saved-import reload, record search/filter/drilldown, Business Analyst, and executive PDF download.
 - The browser never receives a service-role key.
