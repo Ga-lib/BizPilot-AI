@@ -5,13 +5,13 @@ import io
 import os
 import time
 from datetime import datetime, timezone
-from uuid import UUID, uuid4
+from uuid import UUID
 
-import httpx
 import pandas as pd
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
@@ -21,12 +21,13 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from xml.sax.saxutils import escape as xml_escape
 
+from app.services import accounts, imports
 from app.services.analytics import analyze_frame, demo_frame, _find_column, _key, _numeric
 from app.services.analyst import answer_question
 
 app = FastAPI(
     title="BizPilot AI API",
-    version="0.4.0",
+    version="0.5.0",
     description="Evidence-first, tenant-scoped business analytics API.",
     # The app does not configure an OpenTelemetry log provider. Keep native
     # request logging disabled until a compatible provider is configured.
@@ -41,9 +42,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
-SUPABASE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
-IMPORT_BUCKET = "bizpilot-imports"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 ANONYMOUS_CSV_RATE_LIMIT = 5
 ANONYMOUS_CSV_RATE_WINDOW_SECONDS = 60
@@ -88,108 +86,30 @@ class AnalystRequest(BaseModel):
     question: str = Field(min_length=3, max_length=500)
 
 
-def _require_supabase() -> None:
-    if not SUPABASE_URL or not SUPABASE_KEY:
-        raise HTTPException(503, "Persistent imports are not configured on the API.")
+class Credentials(BaseModel):
+    email: str = Field(max_length=254)
+    password: str = Field(min_length=8, max_length=200)
 
 
-def _auth_headers(token: str) -> dict[str, str]:
-    _require_supabase()
-    return {
-        "apikey": SUPABASE_KEY,
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-    }
+class WorkspaceRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=120)
 
 
-async def _request_user(token: str) -> dict:
+def _load_latest_frame(token: str, organization_id: UUID) -> tuple[dict, pd.DataFrame]:
+    user = accounts.current_user(token)
+    record, raw = imports.latest(organization_id, user["id"])
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            response = await client.get(
-                f"{SUPABASE_URL}/auth/v1/user",
-                headers=_auth_headers(token),
-            )
-    except httpx.HTTPError as exc:
-        raise HTTPException(503, "Could not verify the Supabase session.") from exc
-    if response.status_code != 200:
-        raise HTTPException(401, "Your session is invalid or expired. Please sign in again.")
-    return response.json()
-
-
-async def _require_org_admin(token: str, organization_id: UUID) -> dict:
-    user = await _request_user(token)
-    params = {
-        "select": "role",
-        "organization_id": f"eq.{organization_id}",
-        "user_id": f"eq.{user['id']}",
-        "limit": "1",
-    }
-    try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            response = await client.get(
-                f"{SUPABASE_URL}/rest/v1/organization_members",
-                params=params,
-                headers=_auth_headers(token),
-            )
-    except httpx.HTTPError as exc:
-        raise HTTPException(503, "Could not verify workspace membership.") from exc
-    if response.status_code != 200:
-        raise HTTPException(403, "Could not verify access to this workspace.")
-    memberships = response.json()
-    if not memberships or memberships[0].get("role") not in {"owner", "admin"}:
-        raise HTTPException(403, "Only workspace owners and admins can import datasets.")
-    return user
-
-
-def _supabase_error(response: httpx.Response, fallback: str) -> HTTPException:
-    try:
-        payload = response.json()
-        detail = payload.get("message") or payload.get("hint") or fallback
-    except Exception:
-        detail = fallback
-    return HTTPException(response.status_code if response.status_code < 500 else 502, detail)
-
-
-async def _latest_saved_frame(token: str, organization_id: UUID) -> tuple[dict, pd.DataFrame]:
-    await _request_user(token)
-    params = {
-        "select": "id,filename,storage_path,created_at",
-        "organization_id": f"eq.{organization_id}",
-        "order": "created_at.desc",
-        "limit": "1",
-    }
-    try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            response = await client.get(
-                f"{SUPABASE_URL}/rest/v1/data_imports",
-                params=params,
-                headers=_auth_headers(token),
-            )
-    except httpx.HTTPError as exc:
-        raise HTTPException(503, "Could not load saved imports.") from exc
-    if response.status_code != 200:
-        raise _supabase_error(response, "Could not load saved imports.")
-    records = response.json()
-    if not records:
-        raise HTTPException(404, "No saved CSV imports exist for this workspace yet.")
-    record = records[0]
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            stored = await client.get(
-                f"{SUPABASE_URL}/storage/v1/object/{IMPORT_BUCKET}/{record['storage_path']}",
-                headers=_auth_headers(token),
-            )
-    except httpx.HTTPError as exc:
-        raise HTTPException(503, "Could not retrieve the saved CSV file.") from exc
-    if stored.status_code != 200:
-        raise _supabase_error(stored, "Could not retrieve the saved CSV file.")
-    try:
-        frame = pd.read_csv(io.BytesIO(stored.content))
+        frame = pd.read_csv(io.BytesIO(raw))
     except Exception as exc:
         raise HTTPException(422, "The saved CSV could not be parsed for analysis.") from exc
     if frame.empty:
         raise HTTPException(422, "The saved CSV contains no data rows.")
     return record, frame
+
+
+async def _latest_saved_frame(token: str, organization_id: UUID) -> tuple[dict, pd.DataFrame]:
+    return await run_in_threadpool(_load_latest_frame, token, organization_id)
 
 
 def _token(authorization: str | None) -> str:
@@ -227,7 +147,37 @@ def _record_columns(frame: pd.DataFrame) -> dict:
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "service": "bizpilot-api", "version": "0.4.0"}
+    return {"status": "ok", "service": "bizpilot-api", "version": "0.5.0"}
+
+
+@app.post("/api/v1/auth/signup", status_code=201)
+def sign_up(payload: Credentials):
+    return accounts.sign_up(payload.email, payload.password)
+
+
+@app.post("/api/v1/auth/login")
+def sign_in(payload: Credentials):
+    return accounts.sign_in(payload.email, payload.password)
+
+
+@app.post("/api/v1/auth/logout", status_code=204)
+def sign_out(authorization: str | None = Header(default=None)):
+    accounts.sign_out(_token(authorization))
+
+
+@app.get("/api/v1/auth/me")
+def me(authorization: str | None = Header(default=None)):
+    user = accounts.current_user(_token(authorization))
+    return {
+        "user": {"id": str(user["id"]), "email": user["email"]},
+        "workspace": accounts.workspace_for(user["id"]),
+    }
+
+
+@app.post("/api/v1/workspaces", status_code=201)
+def create_workspace(payload: WorkspaceRequest, authorization: str | None = Header(default=None)):
+    user = accounts.current_user(_token(authorization))
+    return accounts.create_workspace(user["id"], payload.name)
 
 
 @app.get("/api/v1/analytics/demo")
@@ -267,52 +217,15 @@ async def analyze_csv(
     if organization_id is None:
         return {"source": file.filename, **analysis}
     token = _token(authorization)
-    user = await _require_org_admin(token, organization_id)
-
-    import_id = uuid4()
-    storage_path = f"{organization_id}/{import_id}.csv"
-    headers = _auth_headers(token)
-    headers["Content-Type"] = "text/csv"
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            stored = await client.post(
-                f"{SUPABASE_URL}/storage/v1/object/{IMPORT_BUCKET}/{storage_path}",
-                content=raw,
-                headers=headers,
-            )
-            if stored.status_code not in (200, 201):
-                raise _supabase_error(stored, "Could not store the CSV file.")
-            metadata = {
-                "id": str(import_id),
-                "organization_id": str(organization_id),
-                "created_by": user["id"],
-                "filename": file.filename[:255],
-                "storage_path": storage_path,
-                "file_size_bytes": len(raw),
-                "row_count": analysis["row_count"],
-                "columns": analysis["columns"],
-                "metrics": analysis["metrics"],
-                "monthly_revenue": analysis["monthly_revenue"],
-            }
-            saved = await client.post(
-                f"{SUPABASE_URL}/rest/v1/data_imports",
-                json=metadata,
-                headers={**_auth_headers(token), "Prefer": "return=representation"},
-            )
-            if saved.status_code not in (200, 201):
-                await client.delete(
-                    f"{SUPABASE_URL}/storage/v1/object/{IMPORT_BUCKET}/{storage_path}",
-                    headers=_auth_headers(token),
-                )
-                raise _supabase_error(saved, "The file was stored but its import record could not be saved.")
-    except httpx.HTTPError as exc:
-        raise HTTPException(503, "The persistent import service is temporarily unavailable.") from exc
-
+    user = await run_in_threadpool(accounts.require_admin, token, organization_id)
+    saved = await run_in_threadpool(
+        imports.save, organization_id, user["id"], file.filename, raw, analysis["row_count"]
+    )
     return {
-        "id": str(import_id),
+        "id": str(saved["id"]),
         "source": file.filename,
         "organization_id": str(organization_id),
-        "created_at": saved.json()[0].get("created_at") if saved.json() else None,
+        "created_at": saved["created_at"],
         **analysis,
         "persisted": True,
     }

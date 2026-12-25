@@ -4,23 +4,22 @@
 
 - [x] Monorepo foundation and Render deployment.
 - [x] FastAPI health and deterministic Pandas analytics.
-- [x] Next.js authenticated dashboard and Supabase SSR session handling.
-- [x] Supabase organizations and organization-membership model.
-- [x] RLS policies for all public application tables.
-- [x] Private Storage bucket and organization-scoped CSV policies.
+- [x] Next.js authenticated dashboard with cookie sessions.
+- [x] Accounts, organizations and organization membership.
+- [x] Workspace isolation on every saved-data query.
 - [x] Persistent CSV import metadata and raw-file storage.
 - [x] Owner/admin authorization for persistent imports.
 - [x] Dashboard KPIs, revenue breakdowns, account signals, and company drilldowns.
 - [x] Evidence-first Business Analyst without a paid LLM dependency.
 - [x] Executive PDF report endpoint.
 - [x] API security and analytics tests plus GitHub Actions workflows.
-- [x] Least-privilege grant hardening and missing foreign-key indexes.
+- [x] Login, sign-up and anonymous-analysis rate limits.
+- [x] Two-account tenant isolation tests against real Postgres.
 
 ## Next
 
 - [ ] Add an explicit workspace switcher for users in multiple organizations.
-- [ ] Add rate limiting and upload abuse protection.
-- [ ] Add real-token, two-account end-to-end tenant isolation tests.
+- [ ] Add email verification and password reset.
 - [ ] Add web component and browser-level tests.
 - [ ] Define revenue metrics from normalized subscription and invoice records.
 - [ ] Add CSV schema mapping and import history management.

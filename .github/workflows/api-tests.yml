@@ -18,6 +18,18 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: bizpilot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,3 +40,4 @@ jobs:
         env:
           PYTHONPATH: apps/api
           TEST_REDIS_URL: redis://localhost:6379/0
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/bizpilot

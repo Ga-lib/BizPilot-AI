@@ -2,9 +2,8 @@
 
 import { FormEvent, useState } from 'react';
 import { BrainCircuit, LoaderCircle, Send } from 'lucide-react';
-import { createClient } from '../lib/supabase/client';
+import { apiFetch } from '../lib/session';
 
-const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
 type AnalystResult = {
   question: string;
@@ -47,13 +46,9 @@ export function AnalystPanel({ organizationId }: { organizationId: string }) {
     setError('');
     setResult(null);
     try {
-      const supabase = createClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) throw new Error('Your session expired. Please sign in again.');
-      const response = await fetch(API + '/api/v1/analytics/ask', {
+      const response = await apiFetch('/api/v1/analytics/ask', {
         method: 'POST',
         headers: {
-          Authorization: 'Bearer ' + session.access_token,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ organization_id: organizationId, question: cleanQuestion }),

@@ -4,61 +4,52 @@
 
 ```text
 Browser (Next.js)
-  ├─ Supabase Auth session (cookie/JWT)
-  ├─ Supabase publishable key for workspace membership reads
-  └─ FastAPI requests with the user's bearer access token
-       ├─ Supabase Auth: validate caller
-       ├─ Supabase REST: read tenant-scoped import metadata
-       ├─ Supabase Storage: read the private CSV object
+  └─ FastAPI requests with the user's session token
+       ├─ Postgres: accounts, sessions, workspaces, saved CSV files
+       ├─ Redis: rate limit for anonymous CSV analysis
        └─ Pandas: calculate metrics and answer supported questions
 ```
 
 ### Frontend
 
 - Next.js 16 App Router with TypeScript.
-- Supabase SSR cookie sessions and middleware claim validation.
+- The session token lives in a first-party cookie. Middleware only chooses between the login page and the dashboard; the API checks the session on every request.
 - Dashboard, CSV upload, saved-import reload, record search/filter/drilldown, Business Analyst, and executive PDF download.
-- The browser never receives a service-role key.
+- The browser never receives database credentials.
 
 ### API
 
 - FastAPI exposes health, demo analytics, CSV analysis/import, saved import, records, analyst, and executive report endpoints.
-- Caller bearer tokens are verified against Supabase Auth.
+- Session tokens are looked up by their SHA-256 digest and must not be expired.
 - Persistent imports require an organization owner/admin.
-- Saved-data endpoints query metadata using the caller's JWT. Supabase RLS limits visible rows.
+- Saved-data queries join on the caller's workspace membership.
 - Pandas performs deterministic calculations. The first Business Analyst release uses supported question patterns rather than a hosted LLM.
 
-### Supabase
+### Database
 
-- Dedicated project: `BizPilot-AI`.
-- Public tables: organizations, organization_members, customers, subscriptions, invoices, usage_events, and data_imports.
-- Every public application table has RLS enabled.
-- Tenant policies use private helper functions to verify organization membership and admin roles.
-- CSV objects are stored in the private `bizpilot-imports` bucket. Storage policies derive the organization from the first path segment and check membership/role.
-- The public `create_workspace` RPC is SECURITY INVOKER. Its narrowly scoped helper lives in the non-exposed `private` schema, checks `auth.uid()`, and uses an empty search path.
+- Any Postgres works. The live app uses Neon, whose free database sleeps when idle and wakes on the next query.
+- Tables: users, sessions, organizations, organization_members, data_imports, rate_limits.
+- `apps/api/app/db/schema.sql` is idempotent and is applied by the API on its first database use.
+- CSV files are stored gzip-compressed. The latest three per workspace are kept.
 
 ## Trust boundaries
 
 1. The browser and uploaded CSV content are untrusted.
-2. The publishable key is safe for browser use only because RLS is enabled and policies are restrictive.
-3. The API forwards the caller's bearer token. It does not use a service-role key for tenant reads or writes.
-4. Supabase RLS is the authoritative row-level tenant boundary; API organization IDs are selectors, not proof of access.
-5. Private Storage policies independently protect the underlying CSV objects.
-6. Core metrics do not depend on an LLM. Unsupported questions are declined rather than guessed.
+2. Only the API can reach the database.
+3. Organization IDs in requests are selectors, not proof of access. Membership is checked in the same query that reads the data.
+4. Core metrics do not depend on an LLM. Unsupported questions are declined rather than guessed.
 
 ## Upload lifecycle
 
 1. Validate file extension, size, CSV parse, row count, and column limit.
-2. For persistence, require a valid Supabase session and owner/admin membership.
-3. Upload the raw CSV to the private bucket under `{organization_id}/{import_id}.csv`.
-4. Insert metadata and calculated metrics into `public.data_imports`.
-5. If metadata insertion fails, attempt to delete the just-uploaded object.
-6. On later requests, fetch only the latest import visible through RLS, then retrieve its private object using the same caller token.
+2. For persistence, require a valid session and owner/admin membership.
+3. Save the compressed file and its details in one transaction, and drop imports beyond the latest three.
+4. On later requests, read the latest import through the caller's membership.
 
 ## Operational limitations
 
 - The first release analyzes the latest saved CSV per workspace; it is not a normalized warehouse or a full multi-source ETL pipeline.
 - Temporary CSV analysis without an organization ID is non-persistent.
-- Rate limiting and abuse controls should be added before opening anonymous analysis to high-volume public traffic.
+- Email addresses are not verified and there is no password reset, because the app sends no email.
 - Multi-workspace switching and role-based UI affordances remain future improvements.
 - Forecasting and causal inference are intentionally not presented as established capabilities.

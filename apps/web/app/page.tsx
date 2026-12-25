@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Activity, ArrowUpRight, BrainCircuit, Download, LayoutDashboard, LogOut, Search, Upload, Users, Wallet, X } from 'lucide-react';
-import { createClient } from '../lib/supabase/client';
+import { API, apiFetch, errorMessage, signOut } from '../lib/session';
 import { AnalystPanel } from '../components/analyst-panel';
 
 type Data = {
@@ -18,7 +18,6 @@ type RecordsResponse = {
   facets: { industry: string[]; region: string[]; status: string[] };
   columns: { company?: string; industry?: string; region?: string; status?: string; revenue?: string; employees?: string; last_order?: string };
 };
-const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 const money = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n);
 const display = (value: unknown) => value === null || value === undefined || value === '' ? '—' : String(value);
 
@@ -46,26 +45,15 @@ export default function Home() {
   const [detailBusy, setDetailBusy] = useState(false);
   const [reportBusy, setReportBusy] = useState(false);
 
-  async function signOut() {
-    const supabase = createClient();
-    await supabase.auth.signOut();
-    window.location.href = '/login';
-  }
-
   async function loadRecords(organizationId = orgId, page = 1) {
     if (!organizationId) return;
     setRecordsBusy(true);
     try {
-      const supabase = createClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) throw new Error('Your session expired. Please sign in again.');
       const params = new URLSearchParams({
         organization_id: organizationId, q: recordQuery, industry: industryFilter,
         region: regionFilter, status: statusFilter, page: String(page), page_size: '10',
       });
-      const response = await fetch(API + '/api/v1/analytics/records?' + params.toString(), {
-        headers: { Authorization: 'Bearer ' + session.access_token },
-      });
+      const response = await apiFetch('/api/v1/analytics/records?' + params.toString());
       const body = await response.json();
       if (!response.ok) throw new Error(body.detail || 'Could not load company records.');
       setRecords(body.items || []);
@@ -84,12 +72,8 @@ export default function Home() {
     setBusy(true);
     setError('');
     try {
-      const supabase = createClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      if (organizationId && session?.access_token) {
-        const saved = await fetch(API + '/api/v1/analytics/imports/latest?organization_id=' + encodeURIComponent(organizationId), {
-          headers: { Authorization: 'Bearer ' + session.access_token },
-        });
+      if (organizationId) {
+        const saved = await apiFetch('/api/v1/analytics/imports/latest?organization_id=' + encodeURIComponent(organizationId));
         if (saved.ok) {
           const body = await saved.json();
           setData(body);
@@ -114,18 +98,13 @@ export default function Home() {
   async function upload(file?: File) {
     if (!file) return;
     if (!orgId) { setError('Create or select a workspace before importing data.'); return; }
-    const supabase = createClient();
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session?.access_token) { setError('Your session expired. Please sign in again.'); return; }
     const form = new FormData();
     form.append('file', file);
     form.append('organization_id', orgId);
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(API + '/api/v1/analytics/csv', {
-        method: 'POST', headers: { Authorization: 'Bearer ' + session.access_token }, body: form,
-      });
+      const response = await apiFetch('/api/v1/analytics/csv', { method: 'POST', body: form });
       const body = await response.json();
       if (!response.ok) throw new Error(body.detail || 'Upload failed');
       setData(body);
@@ -143,13 +122,8 @@ export default function Home() {
     setDetailBusy(true);
     setSelectedRecord(null);
     try {
-      const supabase = createClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) throw new Error('Your session expired. Please sign in again.');
       const params = new URLSearchParams({ organization_id: orgId });
-      const response = await fetch(API + '/api/v1/analytics/records/' + recordIndex + '?' + params.toString(), {
-        headers: { Authorization: 'Bearer ' + session.access_token },
-      });
+      const response = await apiFetch('/api/v1/analytics/records/' + recordIndex + '?' + params.toString());
       const body = await response.json();
       if (!response.ok) throw new Error(body.detail || 'Could not load company details.');
       setSelectedRecord({ ...body.details, record_index: recordIndex });
@@ -164,13 +138,8 @@ export default function Home() {
     setReportBusy(true);
     setError('');
     try {
-      const supabase = createClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) throw new Error('Your session expired. Please sign in again.');
       const params = new URLSearchParams({ organization_id: orgId });
-      const response = await fetch(API + '/api/v1/analytics/reports/executive?' + params.toString(), {
-        headers: { Authorization: 'Bearer ' + session.access_token },
-      });
+      const response = await apiFetch('/api/v1/analytics/reports/executive?' + params.toString());
       if (!response.ok) {
         const body = await response.json();
         throw new Error(body.detail || 'Could not generate the executive report.');
@@ -194,24 +163,16 @@ export default function Home() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const supabase = createClient();
       try {
-        const { data: { user }, error: userError } = await supabase.auth.getUser();
-        if (userError || !user) throw new Error('Your session could not be verified. Please sign in again.');
+        const response = await apiFetch('/api/v1/auth/me');
+        if (!response.ok) throw new Error(await errorMessage(response, 'Could not load your workspace.'));
+        const { user, workspace } = await response.json();
         if (cancelled) return;
-        setUserEmail(user.email || '');
-        const { data: membership, error: membershipError } = await supabase.from('organization_members')
-          .select('organization_id,role').eq('user_id', user.id).limit(1).maybeSingle();
-        if (membershipError) throw membershipError;
-        if (!membership) { if (!cancelled) setNeedsWorkspace(true); return; }
-        const { data: org, error: orgError } = await supabase.from('organizations')
-          .select('name').eq('id', membership.organization_id).single();
-        if (orgError) throw orgError;
-        if (!cancelled) {
-          setOrgName(org.name);
-          setOrgId(membership.organization_id);
-          void load(membership.organization_id);
-        }
+        setUserEmail(user.email);
+        if (!workspace) { setNeedsWorkspace(true); return; }
+        setOrgName(workspace.name);
+        setOrgId(workspace.id);
+        void load(workspace.id);
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : 'Could not load your workspace.');
       } finally {
@@ -228,19 +189,19 @@ export default function Home() {
     if (!name || name.length > 120) { setWorkspaceError('Enter a workspace name between 1 and 120 characters.'); return; }
     setWorkspaceBusy(true);
     try {
-      const supabase = createClient();
-      const { data: id, error: rpcError } = await supabase.rpc('create_workspace', { workspace_name: name });
-      if (rpcError) throw rpcError;
-      if (!id) throw new Error('Workspace creation returned no ID.');
-      setOrgName(name);
-      setOrgId(id);
+      const response = await apiFetch('/api/v1/workspaces', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response, 'Could not create workspace.'));
+      const workspace = await response.json();
+      setOrgName(workspace.name);
+      setOrgId(workspace.id);
       setNeedsWorkspace(false);
-      void load(id);
+      void load(workspace.id);
     } catch (e) {
-      const details = e as { message?: unknown; hint?: unknown; code?: unknown };
-      const parts = [details?.message, details?.hint, details?.code ? `Code: ${details.code}` : null]
-        .filter((value): value is string => typeof value === 'string' && value.length > 0);
-      setWorkspaceError(parts.join(' — ') || 'Could not create workspace.');
+      setWorkspaceError(e instanceof Error ? e.message : 'Could not create workspace.');
     } finally {
       setWorkspaceBusy(false);
     }
@@ -256,7 +217,7 @@ export default function Home() {
   ];
 
   if (checkingWorkspace) return <main className="grid min-h-screen place-items-center bg-[#f7faf7] p-6"><div className="text-sm text-gray-500">Loading your secure workspace…</div></main>;
-  if (needsWorkspace) return <main className="grid min-h-screen place-items-center bg-[#f7faf7] p-6"><form onSubmit={createWorkspace} className="w-full max-w-md rounded-2xl border border-[#e3eae4] bg-white p-8 shadow-sm"><div className="mb-6 flex items-center gap-3"><div className="rounded-xl bg-[#176b55] p-3 text-white"><BrainCircuit /></div><div className="font-bold">BizPilot <span className="text-[#176b55]">AI</span><div className="text-xs font-normal text-gray-400">Workspace setup</div></div></div><h1 className="text-2xl font-bold">Create your workspace</h1><p className="mt-2 text-sm leading-6 text-gray-500">Set up a private space for your company’s business data. Your account will become its owner.</p>{userEmail && <p className="mt-4 rounded-lg bg-[#f4f7f4] px-3 py-2 text-xs text-gray-500">Signed in as {userEmail}</p>}<label className="mt-6 block text-sm font-semibold">Company or workspace name<input value={workspaceName} onChange={e => setWorkspaceName(e.target.value)} maxLength={120} required placeholder="e.g. Acme Analytics" className="mt-2 w-full rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-[#176b55]" /></label>{workspaceError && <p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{workspaceError}</p>}<button disabled={workspaceBusy} className="mt-5 w-full rounded-xl bg-[#176b55] px-4 py-3 text-sm font-semibold text-white disabled:opacity-60">{workspaceBusy ? 'Creating workspace…' : 'Create workspace'}</button><p className="mt-4 text-xs leading-5 text-gray-400">Workspace access is protected by Supabase Row Level Security. Your data is isolated from other organizations.</p></form></main>;
+  if (needsWorkspace) return <main className="grid min-h-screen place-items-center bg-[#f7faf7] p-6"><form onSubmit={createWorkspace} className="w-full max-w-md rounded-2xl border border-[#e3eae4] bg-white p-8 shadow-sm"><div className="mb-6 flex items-center gap-3"><div className="rounded-xl bg-[#176b55] p-3 text-white"><BrainCircuit /></div><div className="font-bold">BizPilot <span className="text-[#176b55]">AI</span><div className="text-xs font-normal text-gray-400">Workspace setup</div></div></div><h1 className="text-2xl font-bold">Create your workspace</h1><p className="mt-2 text-sm leading-6 text-gray-500">Set up a private space for your company’s business data. Your account will become its owner.</p>{userEmail && <p className="mt-4 rounded-lg bg-[#f4f7f4] px-3 py-2 text-xs text-gray-500">Signed in as {userEmail}</p>}<label className="mt-6 block text-sm font-semibold">Company or workspace name<input value={workspaceName} onChange={e => setWorkspaceName(e.target.value)} maxLength={120} required placeholder="e.g. Acme Analytics" className="mt-2 w-full rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-[#176b55]" /></label>{workspaceError && <p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{workspaceError}</p>}<button disabled={workspaceBusy} className="mt-5 w-full rounded-xl bg-[#176b55] px-4 py-3 text-sm font-semibold text-white disabled:opacity-60">{workspaceBusy ? 'Creating workspace…' : 'Create workspace'}</button><p className="mt-4 text-xs leading-5 text-gray-400">Every request is checked against your workspace membership. Other organizations cannot see your data.</p></form></main>;
 
   return <main className="min-h-screen md:flex">
     <aside className="hidden w-64 shrink-0 flex-col border-r border-[#e3eae4] bg-white p-6 md:flex">

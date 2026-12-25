@@ -6,8 +6,7 @@ using calculations over the latest CSV saved in the authenticated workspace.
 ## Design
 
 - Uses the existing FastAPI service and pandas; no paid LLM or external AI API is required.
-- Reads the latest import through the caller's Supabase access token.
-- Supabase Row Level Security continues to scope the import and private CSV to the user's organization.
+- Reads the latest import through the caller's session and workspace membership.
 - Returns the answer, source filename, row count, source columns, and calculation description.
 - Returns an explicit unsupported response when the question cannot be answered safely.
 - Does not invent forecasts, causes, market facts, or values absent from the dataset.
@@ -27,7 +26,7 @@ using calculations over the latest CSV saved in the authenticated workspace.
 
 `POST /api/v1/analytics/ask`
 
-Requires a Supabase bearer token and a JSON body containing:
+Requires a session bearer token and a JSON body containing:
 - `organization_id`
 - `question` (3–500 characters)
 
